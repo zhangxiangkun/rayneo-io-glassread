@@ -5,18 +5,12 @@ ReadEra Local Book Bridge for RayNeo iO GlassRead (镜阅 Reader)
 Runs locally on your Android phone (via Termux) or PC and exposes your local
 ebook folders (ReadEra / Books / Download / Documents / sdcard) over:
 
-  1) Encrypted WebSocket (wss://<host>:8443/books) with self-signed TLS cert
-     and SHA-256 fingerprint pairing — works on PRODUCTION RayNeo AI App via
-     the official `webSocketTrust` + `WebSocketClient` pairing API!
+  1) Encrypted WebSocket (wss://<host>:8443/books) with self-signed EC P-256
+     TLS cert (365-day validity, IP SANs, ALPN http/1.1) and SHA-256 pairing
+     — matches RayNeo official `webSocketTrust` + `WebSocketClient` contract!
   2) Local HTTP (http://127.0.0.1:8080/) for quick browser self-checks.
 
 Zero third-party Python dependencies — Python 3 standard library + openssl!
-
-Usage on Android Termux:
-  1. termux-setup-storage   (one-time storage permission)
-  2. pkg install python openssl-tool -y
-  3. python3 readera_bridge.py
-  4. Copy the printed `wss://...` pairing line -> open GlassRead -> 直连App -> 粘贴配对码并连接
 """
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +19,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import ssl
@@ -51,6 +46,7 @@ WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 # RayNeo paired WebSocket endpoints allow up to 65,544 bytes per frame;
 # 48 KiB binary chunks keep generous headroom while streaming fast.
 WS_CHUNK_SIZE = 48 * 1024
+CERT_SCHEMA_VERSION = "v2-ec-p256-365d"
 
 
 def discover_roots(cli_dirs):
@@ -138,38 +134,66 @@ def list_virtual_dir(roots, raw_path):
     return items, None
 
 
-def detect_lan_ip():
+def detect_lan_ips():
+    """Return local non-loopback IPv4 addresses, preferring Wi-Fi (192.168.x / 172.x)."""
+    found = []
+    # Prefer wlan/eth interfaces via `ip -4 addr` when available on Android/Linux
+    ip_bin = shutil.which("ip")
+    if ip_bin:
+        try:
+            out = subprocess.check_output([ip_bin, "-4", "-o", "addr", "show"], text=True, timeout=2)
+            wifi_ips = []
+            other_ips = []
+            for line in out.splitlines():
+                m = re.search(r"^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/", line)
+                if not m:
+                    continue
+                iface, addr = m.group(1), m.group(2)
+                if addr.startswith("127."):
+                    continue
+                if iface.startswith(("wlan", "ap", "eth", "en")):
+                    wifi_ips.append(addr)
+                elif not iface.startswith(("tun", "wg", "utun")):
+                    other_ips.append(addr)
+            found.extend(wifi_ips)
+            for addr in other_ips:
+                if addr not in found:
+                    found.append(addr)
+        except Exception:
+            pass
+
+    # Fallback via UDP route lookup
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(0.5)
         s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
+        addr = s.getsockname()[0]
         s.close()
-        if ip and not ip.startswith("127."):
-            return ip
+        if addr and not addr.startswith("127.") and addr not in found:
+            found.append(addr)
     except OSError:
         pass
-    return None
+
+    return found
 
 
-def ensure_tls_cert(lan_ip):
-    """Create or reuse a self-signed TLS cert with IP SANs and return (cert_path, key_path, sha256_hex)."""
+def ensure_tls_cert(lan_ips):
+    """Create or reuse a 365-day EC P-256 self-signed cert matching RayNeo Host expectations."""
     cert_dir = os.path.join(os.path.expanduser("~"), ".glassread_bridge")
     os.makedirs(cert_dir, exist_ok=True)
     cert_path = os.path.join(cert_dir, "cert.pem")
     key_path = os.path.join(cert_dir, "key.pem")
-    san_file = os.path.join(cert_dir, "san.txt")
+    meta_file = os.path.join(cert_dir, "meta.txt")
 
-    sans = ["IP:127.0.0.1"]
-    if lan_ip:
-        sans.append(f"IP:{lan_ip}")
+    sans = ["IP:127.0.0.1"] + [f"IP:{ip}" for ip in lan_ips]
     san_str = ",".join(sans)
+    expected_meta = f"{CERT_SCHEMA_VERSION}|{san_str}"
 
     need_gen = True
-    if os.path.isfile(cert_path) and os.path.isfile(key_path) and os.path.isfile(san_file):
+    if os.path.isfile(cert_path) and os.path.isfile(key_path) and os.path.isfile(meta_file):
         try:
-            with open(san_file, "r", encoding="utf-8") as fh:
-                if fh.read().strip() == san_str:
+            with open(meta_file, "r", encoding="utf-8") as fh:
+                if fh.read().strip() == expected_meta:
                     need_gen = False
         except OSError:
             pass
@@ -181,7 +205,6 @@ def ensure_tls_cert(lan_ip):
                 "未找到 openssl 命令。请在 Termux 执行：pkg install openssl-tool -y 后重新运行。"
             )
         cnf_content = f"""[req]
-default_bits = 2048
 prompt = no
 default_md = sha256
 distinguished_name = dn
@@ -192,7 +215,7 @@ CN = GlassRead Bridge
 
 [v3_req]
 basicConstraints = CA:FALSE
-keyUsage = digitalSignature, keyEncipherment
+keyUsage = digitalSignature
 extendedKeyUsage = serverAuth
 subjectAltName = {san_str}
 """
@@ -200,20 +223,41 @@ subjectAltName = {san_str}
             tmp.write(cnf_content)
             cnf_path = tmp.name
         try:
-            subprocess.run(
-                [
-                    openssl_bin, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-                    "-keyout", key_path,
-                    "-out", cert_path,
-                    "-days", "3650",
-                    "-config", cnf_path,
-                ],
-                check=True,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-            )
-            with open(san_file, "w", encoding="utf-8") as fh:
-                fh.write(san_str)
+            # Generate EC P-256 key (same curve as RayNeo official dev server)
+            ec_ok = False
+            try:
+                subprocess.run(
+                    [openssl_bin, "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", key_path],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                )
+                subprocess.run(
+                    [
+                        openssl_bin, "req", "-x509", "-new", "-key", key_path,
+                        "-out", cert_path, "-days", "365", "-config", cnf_path,
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                )
+                ec_ok = True
+            except subprocess.CalledProcessError:
+                ec_ok = False
+
+            if not ec_ok:
+                subprocess.run(
+                    [
+                        openssl_bin, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+                        "-keyout", key_path, "-out", cert_path, "-days", "365", "-config", cnf_path,
+                    ],
+                    check=True,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.PIPE,
+                )
+
+            with open(meta_file, "w", encoding="utf-8") as fh:
+                fh.write(expected_meta)
         finally:
             try:
                 os.unlink(cnf_path)
@@ -231,14 +275,20 @@ subjectAltName = {san_str}
 # Pure-Python RFC 6455 WebSocket Server over TLS
 # ---------------------------------------------------------------------------
 
-def recv_exact(sock, n):
-    buf = bytearray()
-    while len(buf) < n:
-        chunk = sock.recv(n - len(buf))
-        if not chunk:
-            return None
-        buf.extend(chunk)
-    return bytes(buf)
+class BufferedSocketReader:
+    def __init__(self, sock, initial_bytes=b""):
+        self.sock = sock
+        self.buf = bytearray(initial_bytes)
+
+    def read_exact(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(max(4096, n - len(self.buf)))
+            if not chunk:
+                return None
+            self.buf.extend(chunk)
+        out = bytes(self.buf[:n])
+        del self.buf[:n]
+        return out
 
 
 def ws_send_frame(sock, opcode, payload: bytes):
@@ -260,13 +310,13 @@ def ws_send_json(sock, obj):
     ws_send_frame(sock, 0x1, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
 
 
-def ws_read_message(sock):
+def ws_read_message(reader: BufferedSocketReader):
     """Read one full WebSocket message (handles fragmentation, ping/pong, close)."""
     fragments = []
     msg_opcode = None
 
     while True:
-        hdr = recv_exact(sock, 2)
+        hdr = reader.read_exact(2)
         if hdr is None:
             return None, None
         b1, b2 = hdr[0], hdr[1]
@@ -276,21 +326,21 @@ def ws_read_message(sock):
         length = b2 & 0x7F
 
         if length == 126:
-            ext = recv_exact(sock, 2)
+            ext = reader.read_exact(2)
             if ext is None:
                 return None, None
             length = struct.unpack("!H", ext)[0]
         elif length == 127:
-            ext = recv_exact(sock, 8)
+            ext = reader.read_exact(8)
             if ext is None:
                 return None, None
             length = struct.unpack("!Q", ext)[0]
 
-        mask_key = recv_exact(sock, 4) if masked else None
+        mask_key = reader.read_exact(4) if masked else None
         if masked and mask_key is None:
             return None, None
 
-        payload = recv_exact(sock, length) if length > 0 else b""
+        payload = reader.read_exact(length) if length > 0 else b""
         if payload is None:
             return None, None
 
@@ -299,12 +349,12 @@ def ws_read_message(sock):
 
         if opcode == 0x8:  # Close
             try:
-                ws_send_frame(sock, 0x8, payload[:2])
+                ws_send_frame(reader.sock, 0x8, payload[:2])
             except OSError:
                 pass
             return None, None
         if opcode == 0x9:  # Ping
-            ws_send_frame(sock, 0xA, payload)
+            ws_send_frame(reader.sock, 0xA, payload)
             continue
         if opcode == 0xA:  # Pong
             continue
@@ -316,22 +366,37 @@ def ws_read_message(sock):
             return msg_opcode, b"".join(fragments)
 
 
-def handle_wss_client(tls_sock, addr, roots):
+def handle_raw_wss_client(ctx, raw_sock, addr, roots):
+    tls_sock = None
     try:
-        # Read HTTP Upgrade headers
+        print(f"[WSS] TCP accept: {addr[0]}:{addr[1]}")
+        raw_sock.settimeout(15.0)
+        tls_sock = ctx.wrap_socket(raw_sock, server_side=True)
+        print(f"[WSS] TLS OK: {addr[0]}:{addr[1]} ({tls_sock.version()}, {tls_sock.cipher()})")
+
+        # Read HTTP Upgrade headers (15s timeout during handshake only)
         raw_req = bytearray()
         while b"\r\n\r\n" not in raw_req:
             chunk = tls_sock.recv(4096)
             if not chunk:
+                print(f"[WSS] EOF before HTTP headers ({len(raw_req)}B) from {addr[0]}:{addr[1]}")
                 return
+            if not raw_req:
+                preview = chunk[:80].decode("iso-8859-1", errors="replace").replace("\r", "\\r").replace("\n", "\\n")
+                print(f"[WSS] First chunk ({len(chunk)}B): {preview}")
             raw_req.extend(chunk)
             if len(raw_req) > 32768:
                 return
 
-        header_text = raw_req.split(b"\r\n\r\n", 1)[0].decode("iso-8859-1", errors="replace")
+        split_idx = raw_req.index(b"\r\n\r\n")
+        header_bytes = bytes(raw_req[:split_idx])
+        leftover_bytes = bytes(raw_req[split_idx + 4:])
+
+        header_text = header_bytes.decode("iso-8859-1", errors="replace")
         lines = header_text.split("\r\n")
         if not lines:
             return
+        print(f"[WSS] HTTP: {lines[0]}")
 
         headers = {}
         for line in lines[1:]:
@@ -341,7 +406,6 @@ def handle_wss_client(tls_sock, addr, roots):
 
         ws_key = headers.get("sec-websocket-key")
         if not ws_key:
-            # Allow a friendly response if opened directly in browser
             body = json.dumps({"status": "GlassRead WSS Bridge Ready", "endpoint": "/books"}).encode("utf-8")
             resp = (
                 "HTTP/1.1 200 OK\r\n"
@@ -371,10 +435,14 @@ def handle_wss_client(tls_sock, addr, roots):
             f"{proto_hdr}\r\n"
         ).encode("ascii")
         tls_sock.sendall(handshake)
+
+        # Clear handshake timeout so long-lived idle WebSocket sessions stay open
+        tls_sock.settimeout(None)
         print(f"[WSS] Connected: {addr[0]}:{addr[1]}")
 
+        reader = BufferedSocketReader(tls_sock, leftover_bytes)
         while True:
-            opcode, data = ws_read_message(tls_sock)
+            opcode, data = ws_read_message(reader)
             if opcode is None:
                 break
             if opcode != 0x1:
@@ -399,6 +467,7 @@ def handle_wss_client(tls_sock, addr, roots):
                 if err:
                     ws_send_json(tls_sock, {"id": req_id, "ok": False, "type": "error", "error": err})
                 else:
+                    print(f"[WSS] list {path} -> {len(items)} items")
                     ws_send_json(tls_sock, {
                         "id": req_id,
                         "ok": True,
@@ -448,17 +517,23 @@ def handle_wss_client(tls_sock, addr, roots):
             ws_send_json(tls_sock, {"id": req_id, "ok": False, "type": "error", "error": f"Unknown op: {op}"})
 
     except (OSError, ssl.SSLError) as exc:
-        print(f"[WSS] Closed ({addr[0]}): {exc}")
+        print(f"[WSS] Closed ({addr[0]}:{addr[1]}): {exc}")
     finally:
-        try:
-            tls_sock.close()
-        except OSError:
-            pass
+        for sock in (tls_sock, raw_sock):
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
 
 
 def start_wss_server(wss_port, cert_path, key_path, roots):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
+    try:
+        ctx.set_alpn_protocols(["http/1.1"])
+    except Exception:
+        pass
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -469,14 +544,11 @@ def start_wss_server(wss_port, cert_path, key_path, roots):
         while True:
             try:
                 raw_sock, addr = srv.accept()
-                raw_sock.settimeout(30.0)
-                try:
-                    tls_sock = ctx.wrap_socket(raw_sock, server_side=True)
-                except (ssl.SSLError, OSError) as exc:
-                    print(f"[WSS] TLS handshake failed from {addr[0]}: {exc}")
-                    raw_sock.close()
-                    continue
-                t = threading.Thread(target=handle_wss_client, args=(tls_sock, addr, roots), daemon=True)
+                t = threading.Thread(
+                    target=handle_raw_wss_client,
+                    args=(ctx, raw_sock, addr, roots),
+                    daemon=True,
+                )
                 t.start()
             except OSError:
                 break
@@ -555,32 +627,33 @@ def main():
     wss_port = int(os.environ.get("WSS_PORT", "8443"))
     cli_dirs = sys.argv[1:]
     roots = discover_roots(cli_dirs)
-    lan_ip = detect_lan_ip()
+    lan_ips = detect_lan_ips()
 
-    cert_path, key_path, fingerprint = ensure_tls_cert(lan_ip)
+    cert_path, key_path, fingerprint = ensure_tls_cert(lan_ips)
     wss_srv = start_wss_server(wss_port, cert_path, key_path, roots)
 
     pair_loopback = f"wss://127.0.0.1:{wss_port}/books#{fingerprint}"
-    pair_lan = f"wss://{lan_ip}:{wss_port}/books#{fingerprint}" if lan_ip else None
+    lan_pairs = [f"wss://{ip}:{wss_port}/books#{fingerprint}" for ip in lan_ips]
     copied = try_copy_clipboard(pair_loopback)
 
     print("=" * 60)
-    print("镜阅 Reader · ReadEra 本地书库加密桥接已启动！")
+    print("镜阅 Reader · ReadEra 本地书库加密桥接已启动！(v2 EC-P256)")
     print("=" * 60)
     print("已发现的手机书库目录：")
     for label, path in roots.items():
         print(f"  /{label}/ -> {path}")
     print("-" * 60)
-    print("【复制下面整行配对码 → 打开镜阅 → 直连App → 粘贴配对码并连接】")
+    print("【首选配对码（本机直连，无需 Wi-Fi，复制整行 → 镜阅点粘贴配对码并连接）】：")
     print()
     print(pair_loopback)
     print()
-    if pair_lan:
-        print("（如本机 127.0.0.1 受限，可改复制下面这行局域网配对码）：")
-        print(pair_lan)
+    if lan_pairs:
+        print("【备选局域网配对码】：")
+        for line in lan_pairs:
+            print(line)
         print()
     if copied:
-        print("✓ 已自动复制到手机剪贴板，可直接去镜阅点击「粘贴配对码并连接」！")
+        print("✓ 已自动复制到手机剪贴板！")
     print("-" * 60)
     print(f"(浏览器自检备用地址：http://127.0.0.1:{http_port}/)")
 

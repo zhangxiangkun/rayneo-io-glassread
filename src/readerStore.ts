@@ -619,7 +619,9 @@ export class ReaderStore {
           ? `正在扫描书库 ${targetPath}...`
           : `正在建立加密连接（如弹出配对确认请点允许）...`,
       )
-      await this.wssBridge.connect(pairing)
+      await this.wssBridge.connect(pairing, status => {
+        this.httpStatus.set(status)
+      })
       const entries = await this.wssBridge.listDirectory(targetPath)
       this.localDirPath.set(targetPath.startsWith('/') ? targetPath : `/${targetPath}`)
       this.localDirEntries.set(entries)

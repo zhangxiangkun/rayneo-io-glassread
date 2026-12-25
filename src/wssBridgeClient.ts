@@ -1,4 +1,4 @@
-import { files, WebSocketClient, type FileHandle } from 'rapp'
+import { files, WebSocketClient, webSocketTrust, type FileHandle } from 'rapp'
 import { detectFormat } from './ebookParser'
 import { type LocalDirEntry, type LocalDownloadResult } from './legadoClient'
 
@@ -36,30 +36,31 @@ export function parseWssPairingCode(rawInput: string): WssPairingInfo {
   }
 }
 
-function formatWssError(err: unknown): string {
+function formatWssError(err: unknown, stage?: string): string {
   const code =
     err && typeof err === 'object' && 'code' in err && typeof (err as { code?: unknown }).code === 'string'
       ? (err as { code: string }).code
       : ''
   const msg = err instanceof Error ? err.message : String(err)
   const combined = `${code} ${msg}`
+  const prefix = stage ? `[${stage}] ` : ''
 
   if (combined.includes('PERMISSION_DENIED')) {
-    return '已拒绝配对授权，请重新点击连接并在弹窗中点允许'
+    return `${prefix}已拒绝配对授权，请重新点击连接并在弹窗中点允许`
   }
   if (combined.includes('TLS_ERROR') || combined.includes('CERT')) {
-    return '证书指纹不匹配，请重新复制 Termux 最新配对码'
+    return `${prefix}证书指纹不匹配，请重新复制 Termux 最新配对码`
   }
   if (combined.includes('UNSUPPORTED')) {
-    return '当前宿主版本暂不支持自签名 WSS 配对'
+    return `${prefix}当前宿主版本暂不支持自签名 WSS 配对`
   }
   if (combined.includes('ECONNREFUSED') || combined.includes('REFUSED')) {
-    return '未连接到 Termux 书库服务，请确认 python readera_bridge.py 正在运行'
+    return `${prefix}未连接到 Termux 书库服务，请确认 python readera_bridge.py 正在运行`
   }
   if (combined.includes('TIMEOUT') || combined.includes('ETIMEDOUT')) {
-    return '连接超时：请确认 Termux 处于运行状态（或改用局域网 IP 配对码）'
+    return `${prefix}连接超时：请确认 Termux 处于运行状态`
   }
-  return code ? `WSS 连接失败 (${code}): ${msg}` : `WSS 连接失败: ${msg}`
+  return code ? `${prefix}WSS 失败 (${code}): ${msg}` : `${prefix}WSS 失败: ${msg}`
 }
 
 interface PendingListRequest {
@@ -89,6 +90,7 @@ export class WssBridgeSession {
   private offError: (() => void) | undefined
   private offClose: (() => void) | undefined
   private pairing: WssPairingInfo | null = null
+  private authorizedCode = ''
   private nextReqId = 1
 
   private pendingList: PendingListRequest | null = null
@@ -102,7 +104,7 @@ export class WssBridgeSession {
     return this.pairing?.url ?? ''
   }
 
-  async connect(pairing: WssPairingInfo): Promise<void> {
+  async connect(pairing: WssPairingInfo, onStage?: (status: string) => void): Promise<void> {
     if (
       this.ws &&
       this.ws.state === 'open' &&
@@ -114,6 +116,22 @@ export class WssBridgeSession {
 
     await this.disconnect()
 
+    // Step 1: Authorize self-signed endpoint + fingerprint cleanly before opening socket
+    if (this.authorizedCode !== pairing.normalizedCode) {
+      onStage?.('请在弹出的雷鸟配对确认框中点「允许」...')
+      try {
+        await webSocketTrust.authorize({
+          url: pairing.url,
+          certificateSha256: pairing.certificateSha256,
+        })
+        this.authorizedCode = pairing.normalizedCode
+      } catch (err) {
+        throw new Error(formatWssError(err, '配对授权'))
+      }
+    }
+
+    // Step 2: Open WebSocket to the newly authorized endpoint
+    onStage?.('配对授权成功，正在握手连接 Termux 书库...')
     const client = new WebSocketClient()
     this.ws = client
     this.pairing = pairing
@@ -122,7 +140,7 @@ export class WssBridgeSession {
       this.handleMessage(msg)
     })
     this.offError = client.onError(err => {
-      this.failInFlight(new Error(formatWssError(err)))
+      this.failInFlight(new Error(formatWssError(err, '连接通道')))
     })
     this.offClose = client.onClose(evt => {
       if (this.ws === client) {
@@ -134,12 +152,12 @@ export class WssBridgeSession {
     try {
       await client.connect({
         url: pairing.url,
-        certificateSha256: pairing.certificateSha256,
         connectTimeoutMs: 15000,
       })
     } catch (err) {
+      this.authorizedCode = ''
       await this.disconnect()
-      throw new Error(formatWssError(err))
+      throw new Error(formatWssError(err, '加密握手'))
     }
   }
 
