@@ -1,0 +1,13 @@
+{
+  "package": "com.glassread.txtreader",
+  "version": "0.3.0+3",
+  "name": "@string/app_name",
+  "lang": "system",
+  "icon": "res/app_icon.svg",
+  "permissions": ["clipboard", "network"],
+  "networkHosts": ["127.0.0.1"],
+  "scenes": {
+    "glasses": "always",
+    "phone": "flexible"
+  }
+}
