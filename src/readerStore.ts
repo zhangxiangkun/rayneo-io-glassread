@@ -1,4 +1,15 @@
-import { clipboard, files, resources, state, storage, Toast } from 'rapp'
+import {
+  clipboard,
+  files,
+  IMUEvent,
+  resources,
+  sensors,
+  state,
+  storage,
+  Toast,
+  type IMUComponentName,
+  type IMULease,
+} from 'rapp'
 import {
   detectFormat,
   formatBadge,
@@ -7,6 +18,14 @@ import {
   type EbookFormat,
   type LoadedEbook,
 } from './ebookParser'
+import {
+  HEAD_AXIS_LABELS,
+  HEAD_AXIS_ORDER,
+  HEAD_SENSITIVITIES,
+  HeadGestureDetector,
+  type HeadAxisProfile,
+  type HeadSensitivity,
+} from './headGesture'
 import {
   downloadLocalHttpEbook,
   fetchLegadoBookshelf,
@@ -49,6 +68,9 @@ interface ReaderPrefs {
   legadoPort: string
   httpPort: string
   syncLegadoProgress: boolean
+  headSensitivity: HeadSensitivity
+  headAxisProfile: HeadAxisProfile
+  headInvert: boolean
 }
 
 const KEY_SHELF = 'glassread_shelf_v2'
@@ -105,6 +127,16 @@ export class ReaderStore {
   readonly autoPhoneLabel = state('开启自动翻页 (6秒/页)')
   readonly autoSpeedLabel = state('翻页间隔：6 秒/页')
 
+  // Head-gesture IMU control states
+  readonly headControlEnabled = state(false)
+  readonly headGlassesBtnLabel = state('头控')
+  readonly headPhoneBtnLabel = state('开启点头/摇头翻页')
+  readonly headStatus = state('未开启 · 开启后轻点头下一页，轻摇头上一页')
+  readonly headSensitivityLabel = state('当前灵敏度：标准')
+  readonly headAxisLabel = state(HEAD_AXIS_LABELS.xy)
+  readonly headMappingLabel = state('动作映射：点头 → 下一页 / 摇头 → 上一页')
+  readonly headLiveDebug = state('IMU 实时读数：开启头控后显示（用于校准轴向）')
+
   // Direct-connect (ReadEra local folder HTTP & Legado) states
   readonly legadoPort = state('1122')
   readonly legadoStatus = state('如使用「阅读(Legado)」，开启 Web 服务后可免导入直连并双向同步进度')
@@ -120,6 +152,15 @@ export class ReaderStore {
   readonly shelfSummary = state('本地书架共 1 本书')
 
   private currentFontPreset: FontPreset = 'medium'
+  private currentHeadSensitivity: HeadSensitivity = 'normal'
+  private currentHeadAxis: HeadAxisProfile = 'xy'
+  private currentHeadInvert = false
+  private readonly headDetector = new HeadGestureDetector()
+  private imuLease: IMULease | null = null
+  private imuUsesGyro = true
+  private offImuStopped: (() => void) | undefined
+  private lastDebugUpdateMs = 0
+
   private loadedEbook: LoadedEbook | null = null
   private activeLegadoBook: LegadoBook | null = null
   private currentChapterIndex = 0
@@ -142,6 +183,7 @@ export class ReaderStore {
     this.legadoPort.set(savedPrefs.legadoPort)
     this.httpPort.set(savedPrefs.httpPort)
     this.syncLegadoProgress.set(savedPrefs.syncLegadoProgress)
+    this.applyHeadConfig(savedPrefs.headSensitivity, savedPrefs.headAxisProfile, savedPrefs.headInvert)
     this.syncAutoLabels()
     this.syncLegadoLabel()
 
@@ -164,6 +206,9 @@ export class ReaderStore {
       legadoPort: '1122',
       httpPort: '8080',
       syncLegadoProgress: true,
+      headSensitivity: 'normal',
+      headAxisProfile: 'xy',
+      headInvert: false,
     }
     try {
       const raw = await storage.get(KEY_PREFS)
@@ -177,6 +222,18 @@ export class ReaderStore {
           typeof obj.autoIntervalSec === 'number' && obj.autoIntervalSec >= 2 && obj.autoIntervalSec <= 60
             ? obj.autoIntervalSec
             : fallback.autoIntervalSec
+        const headSensitivity: HeadSensitivity =
+          obj.headSensitivity === 'gentle' ||
+          obj.headSensitivity === 'normal' ||
+          obj.headSensitivity === 'firm'
+            ? obj.headSensitivity
+            : fallback.headSensitivity
+        const headAxisProfile: HeadAxisProfile =
+          obj.headAxisProfile === 'xy' ||
+          obj.headAxisProfile === 'xz' ||
+          obj.headAxisProfile === 'yz'
+            ? obj.headAxisProfile
+            : fallback.headAxisProfile
         return {
           activeBookId: typeof obj.activeBookId === 'string' ? obj.activeBookId : fallback.activeBookId,
           fontPreset: preset,
@@ -187,6 +244,9 @@ export class ReaderStore {
             typeof obj.syncLegadoProgress === 'boolean'
               ? obj.syncLegadoProgress
               : fallback.syncLegadoProgress,
+          headSensitivity,
+          headAxisProfile,
+          headInvert: typeof obj.headInvert === 'boolean' ? obj.headInvert : fallback.headInvert,
         }
       }
     } catch {
@@ -269,6 +329,9 @@ export class ReaderStore {
         legadoPort: this.legadoPort.get(),
         httpPort: this.httpPort.get(),
         syncLegadoProgress: this.syncLegadoProgress.get(),
+        headSensitivity: this.currentHeadSensitivity,
+        headAxisProfile: this.currentHeadAxis,
+        headInvert: this.currentHeadInvert,
       })
       const serializedShelf = this.books.get().map(book => ({
         id: book.id,
@@ -599,6 +662,7 @@ export class ReaderStore {
     const chapter = chapterList[this.currentChapterIndex] ?? { index: 0, title: '正文' }
 
     const pct = formatOverallPercent(this.currentChapterIndex, totalChapters, idx, totalPages)
+    const headMark = this.headControlEnabled.get() ? '头控 · ' : ''
     const autoMark = this.autoPlaying.get() ? 'AUTO · ' : ''
     const modeMark = this.activeLegadoBook ? '直连 · ' : ''
 
@@ -616,7 +680,7 @@ export class ReaderStore {
       chapter.title.length > 13 ? `${chapter.title.slice(0, 13)}…` : chapter.title
 
     this.headerLeft.set(`${modeMark}${shortTitle} · ${shortChapter}`)
-    this.headerRight.set(`${autoMark}${pct}% (${idx + 1}/${totalPages})`)
+    this.headerRight.set(`${headMark}${autoMark}${pct}% (${idx + 1}/${totalPages})`)
 
     if (this.activeLegadoBook) {
       if (persistProgress && this.syncLegadoProgress.get()) {
@@ -967,8 +1031,195 @@ export class ReaderStore {
     Toast.show(`已删除《${target.title}》`, { durationMs: 1600 })
   }
 
+  private applyHeadConfig(
+    sensitivity: HeadSensitivity,
+    axis: HeadAxisProfile,
+    invert: boolean,
+  ): void {
+    this.currentHeadSensitivity = sensitivity
+    this.currentHeadAxis = axis
+    this.currentHeadInvert = invert
+    this.headDetector.setSensitivity(sensitivity)
+    this.headDetector.setAxisProfile(axis)
+    this.headSensitivityLabel.set(`当前灵敏度：${HEAD_SENSITIVITIES[sensitivity].label}`)
+    this.headAxisLabel.set(`传感器轴向：${HEAD_AXIS_LABELS[axis]}`)
+    this.headMappingLabel.set(
+      invert
+        ? '动作映射：点头 → 上一页 / 摇头 → 下一页'
+        : '动作映射：点头 → 下一页 / 摇头 → 上一页',
+    )
+  }
+
+  setHeadSensitivity(level: HeadSensitivity): void {
+    this.applyHeadConfig(level, this.currentHeadAxis, this.currentHeadInvert)
+    this.schedulePersist()
+    Toast.show(`头控灵敏度：${HEAD_SENSITIVITIES[level].label}`, { durationMs: 1400 })
+  }
+
+  cycleHeadAxis(): void {
+    const idx = HEAD_AXIS_ORDER.indexOf(this.currentHeadAxis)
+    const next = HEAD_AXIS_ORDER[(idx + 1) % HEAD_AXIS_ORDER.length]
+    this.applyHeadConfig(this.currentHeadSensitivity, next, this.currentHeadInvert)
+    this.schedulePersist()
+    Toast.show(`已切换：${HEAD_AXIS_LABELS[next]}`, { durationMs: 1800 })
+  }
+
+  toggleHeadInvert(): void {
+    this.applyHeadConfig(this.currentHeadSensitivity, this.currentHeadAxis, !this.currentHeadInvert)
+    this.schedulePersist()
+    Toast.show(this.headMappingLabel.get(), { durationMs: 1800 })
+  }
+
+  private syncHeadControlUi(active: boolean, statusText?: string): void {
+    this.headControlEnabled.set(active)
+    this.headGlassesBtnLabel.set(active ? '头控✓' : '头控')
+    this.headPhoneBtnLabel.set(active ? '关闭点头/摇头翻页' : '开启点头/摇头翻页')
+    if (statusText !== undefined) {
+      this.headStatus.set(statusText)
+    }
+    this.renderCurrentPage(false)
+  }
+
+  async toggleHeadControl(): Promise<void> {
+    if (this.headControlEnabled.get()) {
+      await this.stopHeadControl()
+      Toast.show('已关闭点头/摇头翻页', { durationMs: 1400 })
+    } else {
+      await this.startHeadControl()
+    }
+  }
+
+  async startHeadControl(): Promise<void> {
+    if (this.imuLease) return
+
+    try {
+      this.headStatus.set('正在检测眼镜 IMU 传感器能力...')
+      const caps = await sensors.imu.capabilities({ target: 'glasses' })
+      if (!caps.available || caps.components.length === 0) {
+        const msg = '当前眼镜未连接或不支持 IMU 头控传感器'
+        this.syncHeadControlUi(false, msg)
+        Toast.show(msg, { durationMs: 2600 })
+        return
+      }
+
+      const hasGyro = caps.components.includes('gyroscope')
+      const hasAccel = caps.components.includes('accelerometer')
+      if (!hasGyro && !hasAccel) {
+        const msg = '当前设备缺少陀螺仪与加速度计支持'
+        this.syncHeadControlUi(false, msg)
+        Toast.show(msg, { durationMs: 2600 })
+        return
+      }
+
+      const components: IMUComponentName[] = hasGyro ? ['gyroscope'] : ['accelerometer']
+      this.imuUsesGyro = hasGyro
+
+      const minHz = Math.max(1, caps.minFrequencyHz || 10)
+      const maxHz = Math.max(minHz, caps.maxFrequencyHz || 50)
+      const frequencyHz = Math.min(maxHz, Math.max(minHz, 30))
+      const coordinateFrame = caps.coordinateFrames.includes('device')
+        ? 'device'
+        : (caps.coordinateFrames[0] ?? 'device')
+
+      this.headDetector.reset()
+      this.offImuStopped?.()
+      this.offImuStopped = sensors.imu.onStopped(stopped => {
+        if (stopped.target === 'glasses') {
+          this.imuLease = null
+          this.headDetector.reset()
+          this.syncHeadControlUi(false, `头控已自动暂停（${stopped.reason}），回前台可重新开启`)
+          this.headLiveDebug.set('IMU 已停止采集')
+        }
+      })
+
+      this.imuLease = await sensors.imu.start({
+        target: 'glasses',
+        components,
+        coordinateFrame,
+        frequencyHz,
+      })
+
+      const sensorName = hasGyro ? '陀螺仪' : '加速度计降级'
+      const msg = `头控已开启（${sensorName} ${this.imuLease.frequencyHz}Hz）· 轻点头下一页 / 轻摇头上一页`
+      this.syncHeadControlUi(true, msg)
+      Toast.show('点头下一页 · 摇头上一页 已开启', { durationMs: 2000 })
+    } catch (err) {
+      this.offImuStopped?.()
+      this.offImuStopped = undefined
+      this.imuLease = null
+      const msg = err instanceof Error ? err.message : String(err)
+      const friendly = msg.includes('DENIED') || msg.includes('PERMISSION')
+        ? '未授予传感器权限，请在手机授权后重试'
+        : `开启头控失败：${msg}`
+      this.syncHeadControlUi(false, friendly)
+      Toast.show(friendly, { durationMs: 2800 })
+    }
+  }
+
+  async stopHeadControl(): Promise<void> {
+    this.offImuStopped?.()
+    this.offImuStopped = undefined
+    const lease = this.imuLease
+    this.imuLease = null
+    this.headDetector.reset()
+    if (lease) {
+      try {
+        await lease.stop()
+      } catch {
+        // Ignore stop error if already stopped by host
+      }
+    }
+    this.headLiveDebug.set('IMU 实时读数：已关闭')
+    if (this.headControlEnabled.get()) {
+      this.syncHeadControlUi(false, '头控已关闭 · 点击上方按钮可随时开启')
+    }
+  }
+
+  handleImuEvent(event: IMUEvent): void {
+    if (!this.headControlEnabled.get()) return
+    const nowFallback = Date.now()
+    let gesture: 'nod' | 'shake' | null = null
+
+    if (this.imuUsesGyro && event.gyroscope) {
+      const g = event.gyroscope
+      const timeMs = g.timestampUs > 0 ? g.timestampUs / 1000 : nowFallback
+      gesture = this.headDetector.feedGyroscope({ x: g.x, y: g.y, z: g.z, timeMs })
+      if (nowFallback - this.lastDebugUpdateMs >= 250) {
+        this.lastDebugUpdateMs = nowFallback
+        this.headLiveDebug.set(
+          `陀螺仪 (rad/s) X:${g.x.toFixed(2)}  Y:${g.y.toFixed(2)}  Z:${g.z.toFixed(2)}`,
+        )
+      }
+    } else if (!this.imuUsesGyro && event.accelerometer) {
+      const a = event.accelerometer
+      const timeMs = a.timestampUs > 0 ? a.timestampUs / 1000 : nowFallback
+      gesture = this.headDetector.feedAccelerometer({ x: a.x, y: a.y, z: a.z, timeMs })
+      if (nowFallback - this.lastDebugUpdateMs >= 250) {
+        this.lastDebugUpdateMs = nowFallback
+        this.headLiveDebug.set(
+          `加速度 (m/s²) X:${a.x.toFixed(2)}  Y:${a.y.toFixed(2)}  Z:${a.z.toFixed(2)}`,
+        )
+      }
+    }
+
+    if (!gesture) return
+
+    const goNext = this.currentHeadInvert ? gesture === 'shake' : gesture === 'nod'
+    const gestureName = gesture === 'nod' ? '点头' : '摇头'
+    if (goNext) {
+      this.headStatus.set(`识别到「${gestureName}」→ 下一页`)
+      Toast.show(`${gestureName} · 下一页`, { durationMs: 900, replace: true })
+      void this.nextPage()
+    } else {
+      this.headStatus.set(`识别到「${gestureName}」→ 上一页`)
+      Toast.show(`${gestureName} · 上一页`, { durationMs: 900, replace: true })
+      void this.prevPage()
+    }
+  }
+
   dispose(): void {
     this.stopAutoPage()
+    void this.stopHeadControl()
     if (this.saveTimer !== undefined) {
       clearTimeout(this.saveTimer)
       this.saveTimer = undefined

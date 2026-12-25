@@ -2,6 +2,7 @@ import {
   Button,
   Column,
   Dimension,
+  IMUEvent,
   KeyEvent,
   Progress,
   Row,
@@ -28,11 +29,11 @@ export class GlassesReaderScene extends UIScene {
   private readonly width = state(540)
   private readonly height = state(220)
   private readonly innerWidth = state(516)
-  private readonly headerLeftWidth = state(336)
-  private readonly headerRightWidth = state(172)
+  private readonly headerLeftWidth = state(316)
+  private readonly headerRightWidth = state(192)
   private readonly contentHeight = state(124)
-  private readonly smallBtnWidth = state(96)
-  private readonly primaryBtnWidth = state(104)
+  private readonly smallBtnWidth = state(80)
+  private readonly primaryBtnWidth = state(86)
 
   protected override designToken(): DesignTokenOverrides {
     return {
@@ -48,6 +49,7 @@ export class GlassesReaderScene extends UIScene {
     this.setFocusWrapEnabled(true)
     this.container.registerSceneCleanup(() => {
       readerStore.stopAutoPage()
+      void readerStore.stopHeadControl()
     })
   }
 
@@ -57,16 +59,20 @@ export class GlassesReaderScene extends UIScene {
     this.height.set(size.height)
     const inner = Math.max(240, size.width - 24)
     this.innerWidth.set(inner)
-    this.headerLeftWidth.set(Math.max(120, Math.floor(inner * 0.65)))
-    this.headerRightWidth.set(Math.max(80, inner - Math.floor(inner * 0.65) - 8))
+    this.headerLeftWidth.set(Math.max(120, Math.floor(inner * 0.6)))
+    this.headerRightWidth.set(Math.max(88, inner - Math.floor(inner * 0.6) - 8))
     this.contentHeight.set(Math.max(64, size.height - 92))
-    const gapTotal = 24
-    const unit = Math.max(46, Math.floor((inner - gapTotal) / 5))
+    const gapTotal = 30
+    const unit = Math.max(40, Math.floor((inner - gapTotal) / 6))
     this.smallBtnWidth.set(unit)
-    this.primaryBtnWidth.set(Math.max(unit, inner - gapTotal - unit * 4))
+    this.primaryBtnWidth.set(Math.max(unit, inner - gapTotal - unit * 5))
   }
 
   protected override onInputEvent(event: InputEvent): void {
+    if (event instanceof IMUEvent) {
+      readerStore.handleImuEvent(event)
+      return
+    }
     if (event instanceof KeyEvent) {
       const key = (event.key ?? '').toLowerCase()
       if (key === 'arrowleft' || key === 'arrowup' || key === 'pageup') {
@@ -124,37 +130,44 @@ export class GlassesReaderScene extends UIScene {
       Space(8),
 
       Row({ align: 'center' }, [
-        Button({ label: '上一页' })
+        Button({ label: '上页' })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 14 })
+          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             void readerStore.prevPage()
           }),
         Space(6),
-        Button({ label: '下一页' })
+        Button({ label: '下页' })
           .design({ kind: 'primary' })
-          .style({ width: this.primaryBtnWidth, height: 34, borderRadius: 10, fontSize: 14 })
+          .style({ width: this.primaryBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             void readerStore.nextPage()
           }),
         Space(6),
+        Button({ label: readerStore.headGlassesBtnLabel })
+          .design({ kind: 'secondary' })
+          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
+          .onClick(() => {
+            void readerStore.toggleHeadControl()
+          }),
+        Space(6),
         Button({ label: readerStore.autoButtonLabel })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 14 })
+          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             readerStore.toggleAutoPage()
           }),
         Space(6),
         Button({ label: readerStore.fontShortLabel })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 14 })
+          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             readerStore.cycleFontPreset()
           }),
         Space(6),
         Button({ label: '换书' })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 14 })
+          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             void readerStore.nextBook()
           }),

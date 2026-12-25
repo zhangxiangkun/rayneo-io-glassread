@@ -543,6 +543,64 @@ export class PhoneCompanionScene extends UIScene {
   private SettingsTab(): UI {
     return Scroll({ axis: 'vertical' }, [
       Column({}, [
+        Section('点头 / 摇头头控翻页（眼镜 IMU）'),
+        Space(6),
+        Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
+          Text({ str: readerStore.headStatus, maxLines: 2 }).style({
+            width: Dimension.percent(1.0),
+            fontSize: 13,
+            textColor: colors.accent,
+          }),
+          Space(8),
+          Button({ label: readerStore.headPhoneBtnLabel })
+            .design({ kind: 'primary' })
+            .style({ width: Dimension.percent(1.0), height: 42, borderRadius: 10, fontSize: 14 })
+            .onClick(() => {
+              void readerStore.toggleHeadControl()
+            }),
+          Space(8),
+          Text({ str: readerStore.headSensitivityLabel, maxLines: 1 }).style({
+            width: Dimension.percent(1.0),
+            height: 20,
+            fontSize: 12,
+            textColor: colors.muted,
+          }),
+          Space(6),
+          Row({ align: 'center' }, [
+            Button({ label: '轻柔' })
+              .design({ kind: 'secondary' })
+              .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+              .onClick(() => readerStore.setHeadSensitivity('gentle')),
+            Space(8),
+            Button({ label: '标准' })
+              .design({ kind: 'primary' })
+              .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+              .onClick(() => readerStore.setHeadSensitivity('normal')),
+            Space(8),
+            Button({ label: '干脆' })
+              .design({ kind: 'secondary' })
+              .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+              .onClick(() => readerStore.setHeadSensitivity('firm')),
+          ]),
+          Space(8),
+          Button({ label: readerStore.headAxisLabel })
+            .design({ kind: 'secondary' })
+            .style({ width: Dimension.percent(1.0), height: 38, borderRadius: 10, fontSize: 13 })
+            .onClick(() => readerStore.cycleHeadAxis()),
+          Space(6),
+          Button({ label: readerStore.headMappingLabel })
+            .design({ kind: 'secondary' })
+            .style({ width: Dimension.percent(1.0), height: 38, borderRadius: 10, fontSize: 13 })
+            .onClick(() => readerStore.toggleHeadInvert()),
+          Space(8),
+          Text({ str: readerStore.headLiveDebug, maxLines: 2 }).style({
+            width: Dimension.percent(1.0),
+            fontSize: 12,
+            textColor: colors.muted,
+          }),
+        ]).design({}),
+        Space(12),
+
         Section('眼镜端字号与行数'),
         Space(6),
         Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
