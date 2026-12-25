@@ -1,4 +1,4 @@
-import { files, WebSocketClient, webSocketTrust, type FileHandle } from 'rapp'
+import { files, WebSocket, webSocketTrust, type FileHandle } from 'rapp'
 import { detectFormat } from './ebookParser'
 import { type LocalDirEntry, type LocalDownloadResult } from './legadoClient'
 
@@ -85,10 +85,7 @@ interface ActiveDownloadRequest {
 }
 
 export class WssBridgeSession {
-  private ws: WebSocketClient | null = null
-  private offMessage: (() => void) | undefined
-  private offError: (() => void) | undefined
-  private offClose: (() => void) | undefined
+  private ws: WebSocket | null = null
   private pairing: WssPairingInfo | null = null
   private authorizedCode = ''
   private nextReqId = 1
@@ -97,7 +94,7 @@ export class WssBridgeSession {
   private activeDownload: ActiveDownloadRequest | null = null
 
   get isConnected(): boolean {
-    return this.ws !== null && this.ws.state === 'open'
+    return this.ws !== null && this.ws.readyState === WebSocket.OPEN
   }
 
   get currentUrl(): string {
@@ -107,7 +104,7 @@ export class WssBridgeSession {
   async connect(pairing: WssPairingInfo, onStage?: (status: string) => void): Promise<void> {
     if (
       this.ws &&
-      this.ws.state === 'open' &&
+      this.ws.readyState === WebSocket.OPEN &&
       this.pairing &&
       this.pairing.normalizedCode === pairing.normalizedCode
     ) {
@@ -116,7 +113,7 @@ export class WssBridgeSession {
 
     await this.disconnect()
 
-    // Step 1: Authorize self-signed endpoint + fingerprint cleanly before opening socket
+    // Step 1: Authorize self-signed endpoint + fingerprint before constructing WebSocket
     if (this.authorizedCode !== pairing.normalizedCode) {
       onStage?.('请在弹出的雷鸟配对确认框中点「允许」...')
       try {
@@ -130,50 +127,82 @@ export class WssBridgeSession {
       }
     }
 
-    // Step 2: Open WebSocket to the newly authorized endpoint
-    onStage?.('配对授权成功，正在握手连接 Termux 书库...')
-    const client = new WebSocketClient()
-    this.ws = client
+    // Step 2: Open standard Core 1.18+ WebSocket to the authorized endpoint
+    onStage?.('授权通过，正在通过标准 WebSocket 握手连接...')
+    const socket = new WebSocket(pairing.url)
+    socket.binaryType = 'arraybuffer'
+    this.ws = socket
     this.pairing = pairing
 
-    this.offMessage = client.onMessage(msg => {
-      this.handleMessage(msg)
-    })
-    this.offError = client.onError(err => {
-      this.failInFlight(new Error(formatWssError(err, '连接通道')))
-    })
-    this.offClose = client.onClose(evt => {
-      if (this.ws === client) {
-        this.ws = null
-      }
-      this.failInFlight(new Error(`书库加密连接已断开（${evt.reason || 'closed'}），请重新连接`))
-    })
+    await new Promise<void>((resolve, reject) => {
+      let settled = false
+      let sawError = false
 
-    try {
-      await client.connect({
-        url: pairing.url,
-        connectTimeoutMs: 15000,
-      })
-    } catch (err) {
-      this.authorizedCode = ''
-      await this.disconnect()
-      throw new Error(formatWssError(err, '加密握手'))
-    }
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        this.authorizedCode = ''
+        try {
+          socket.close(1000, 'timeout')
+        } catch {
+          // Ignore
+        }
+        if (this.ws === socket) this.ws = null
+        reject(new Error('[标准WS握手] 连接超时（12秒）'))
+      }, 12000)
+
+      socket.onopen = () => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve()
+      }
+
+      socket.onmessage = event => {
+        const data = event.data
+        if (typeof data === 'string') {
+          this.handleMessage(data)
+        } else if (data instanceof ArrayBuffer) {
+          this.handleMessage(new Uint8Array(data))
+        } else if (data instanceof Uint8Array) {
+          this.handleMessage(data)
+        }
+      }
+
+      socket.onerror = () => {
+        sawError = true
+      }
+
+      socket.onclose = event => {
+        if (this.ws === socket) {
+          this.ws = null
+        }
+        const detail = `code=${event.code} reason=${event.reason || 'none'} clean=${event.wasClean} err=${sawError}`
+        if (!settled) {
+          settled = true
+          clearTimeout(timer)
+          this.authorizedCode = ''
+          reject(new Error(`[标准WS握手] 连接关闭 (${detail})`))
+          return
+        }
+        this.failInFlight(new Error(`书库加密连接已断开 (${detail})，请重新连接`))
+      }
+    })
   }
 
   async disconnect(): Promise<void> {
     this.failInFlight(new Error('连接已关闭'))
-    this.offMessage?.()
-    this.offError?.()
-    this.offClose?.()
-    this.offMessage = undefined
-    this.offError = undefined
-    this.offClose = undefined
-    const client = this.ws
+    const socket = this.ws
     this.ws = null
-    if (client) {
+    if (socket) {
+      socket.onopen = null
+      socket.onmessage = null
+      socket.onerror = null
+      socket.onclose = null
       try {
-        await client.close({ code: 1000, reason: 'done' })
+        if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
+          socket.close(1000, 'done')
+        }
       } catch {
         // Ignore close error
       }
@@ -181,8 +210,8 @@ export class WssBridgeSession {
   }
 
   async listDirectory(subPath = '/'): Promise<LocalDirEntry[]> {
-    const client = this.ws
-    if (!client || client.state !== 'open') {
+    const socket = this.ws
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
       throw new Error('尚未连接到 Termux 加密书库，请先粘贴配对码并连接')
     }
     if (this.pendingList) {
@@ -201,15 +230,15 @@ export class WssBridgeSession {
       }, 12000)
 
       this.pendingList = { id: reqId, resolve, reject, timer }
-      void client
-        .send(JSON.stringify({ op: 'list', id: reqId, path: subPath }))
-        .catch(err => {
-          if (this.pendingList?.id === reqId) {
-            clearTimeout(timer)
-            this.pendingList = null
-            reject(new Error(formatWssError(err)))
-          }
-        })
+      try {
+        socket.send(JSON.stringify({ op: 'list', id: reqId, path: subPath }))
+      } catch (err) {
+        if (this.pendingList?.id === reqId) {
+          clearTimeout(timer)
+          this.pendingList = null
+          reject(new Error(formatWssError(err, '发送目录请求')))
+        }
+      }
     })
   }
 
@@ -217,8 +246,8 @@ export class WssBridgeSession {
     virtualPath: string,
     onProgress?: (received: number, total: number) => void,
   ): Promise<LocalDownloadResult> {
-    const client = this.ws
-    if (!client || client.state !== 'open') {
+    const socket = this.ws
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
       throw new Error('尚未连接到 Termux 加密书库，请先连接')
     }
     if (this.activeDownload) {
@@ -236,7 +265,7 @@ export class WssBridgeSession {
     const reqId = this.nextReqId++
     return new Promise<LocalDownloadResult>((resolve, reject) => {
       const timer = setTimeout(() => {
-        void this.abortActiveDownload(new Error('下载超时，请确认 Termux 保持在前台或未被系统休眠'))
+        void this.abortActiveDownload(new Error('下载超时，请确认 Termux 保持运行'))
       }, 120000)
 
       this.activeDownload = {
@@ -253,11 +282,11 @@ export class WssBridgeSession {
         timer,
       }
 
-      void client
-        .send(JSON.stringify({ op: 'get', id: reqId, path: virtualPath }))
-        .catch(err => {
-          void this.abortActiveDownload(new Error(formatWssError(err)))
-        })
+      try {
+        socket.send(JSON.stringify({ op: 'get', id: reqId, path: virtualPath }))
+      } catch (err) {
+        void this.abortActiveDownload(new Error(formatWssError(err, '发送下载请求')))
+      }
     })
   }
 
