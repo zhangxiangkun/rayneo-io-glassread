@@ -9,6 +9,7 @@ import {
   type IMUComponentName,
   type IMULease,
 } from 'rapp'
+import { tryIngestGlassReadPart } from './bookPackMerger'
 import {
   detectFormat,
   formatBadge,
@@ -1069,9 +1070,9 @@ export class ReaderStore {
 
   async importLocalFiles(): Promise<void> {
     try {
-      this.statusMessage.set('正在打开安卓文件选择器...')
+      this.statusMessage.set('正在打开安卓文件选择器（可多选最多 8 个分片）...')
       const entries = await files.importFiles({
-        accept: ['txt', 'md', 'epub', 'docx', 'html', 'htm', 'fb2', 'zip'],
+        accept: ['zip', 'txt', 'md', 'epub', 'docx', 'html', 'htm', 'fb2'],
         multiple: true,
         maxFiles: 8,
       })
@@ -1081,41 +1082,95 @@ export class ReaderStore {
         return
       }
 
+      this.statusMessage.set(`正在处理所选的 ${entries.length} 个文件...`)
       const now = Date.now()
-      const newBooks: BookMeta[] = entries.map((entry, idx) => ({
-        id: `book_${now}_${idx}`,
-        title: stripExtension(entry.name),
-        author: '',
-        source: 'file',
-        format: detectFormat(entry.name),
-        filePath: entry.path,
-        sizeBytes: entry.sizeBytes,
-        chapterIndex: 0,
-        charOffset: 0,
-        totalChapters: 1,
-        updatedAt: now + idx,
-      }))
+      const newBooks: BookMeta[] = []
+      const partialProgress = new Map<
+        string,
+        { title: string; receivedCount: number; totalParts: number }
+      >()
 
-      const merged = [...newBooks, ...this.books.get()]
-      this.books.set(merged)
-      this.updateShelfSummary(merged)
-      await this.persistNow()
+      for (let idx = 0; idx < entries.length; idx++) {
+        const entry = entries[idx]
+        if (entry.name.toLowerCase().endsWith('.zip')) {
+          const ingest = await tryIngestGlassReadPart(entry.path)
+          if (ingest.kind === 'complete') {
+            partialProgress.delete(ingest.bookId)
+            newBooks.push({
+              id: `pack_${now}_${idx}`,
+              title: ingest.title,
+              author: '',
+              source: 'file',
+              format: 'txt',
+              filePath: ingest.filePath,
+              sizeBytes: ingest.sizeBytes,
+              chapterIndex: 0,
+              charOffset: 0,
+              totalChapters: 1,
+              updatedAt: now + idx,
+            })
+            continue
+          }
+          if (ingest.kind === 'partial') {
+            partialProgress.set(ingest.bookId, {
+              title: ingest.title,
+              receivedCount: ingest.receivedCount,
+              totalParts: ingest.totalParts,
+            })
+            continue
+          }
+        }
 
-      await this.openBook(newBooks[0].id, true)
-      const tip =
-        newBooks.length === 1
-          ? `已导入《${newBooks[0].title}》并同步到眼镜`
-          : `已导入 ${newBooks.length} 本电子书，正在阅读《${newBooks[0].title}》`
-      this.statusMessage.set(tip)
-      safeToast(tip, { durationMs: 2400 })
+        newBooks.push({
+          id: `book_${now}_${idx}`,
+          title: stripExtension(entry.name),
+          author: '',
+          source: 'file',
+          format: detectFormat(entry.name),
+          filePath: entry.path,
+          sizeBytes: entry.sizeBytes,
+          chapterIndex: 0,
+          charOffset: 0,
+          totalChapters: 1,
+          updatedAt: now + idx,
+        })
+      }
+
+      if (newBooks.length > 0) {
+        const merged = [...newBooks, ...this.books.get()]
+        this.books.set(merged)
+        this.updateShelfSummary(merged)
+        await this.persistNow()
+
+        await this.openBook(newBooks[0].id, true)
+        const kb = Math.max(1, Math.round(newBooks[0].sizeBytes / 1024))
+        const sizeLabel = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`
+        const tip =
+          newBooks.length === 1
+            ? `已导入《${newBooks[0].title}》（${sizeLabel}）并同步到眼镜`
+            : `已导入 ${newBooks.length} 本书，正在阅读《${newBooks[0].title}》`
+        this.statusMessage.set(tip)
+        safeToast(tip, { durationMs: 2600 })
+        return
+      }
+
+      if (partialProgress.size > 0) {
+        const first = Array.from(partialProgress.values())[0]
+        const remaining = first.totalParts - first.receivedCount
+        const tip = `《${first.title}》已收到 ${first.receivedCount}/${first.totalParts} 个分片，请再点「导入书包」选中剩余 ${remaining} 个分片即可自动合并！`
+        this.statusMessage.set(tip)
+        safeToast(`已收到 ${first.receivedCount}/${first.totalParts} 片，请继续导入剩余分片`, {
+          durationMs: 3200,
+        })
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       const friendly =
         msg.includes('LIMIT') || msg.includes('SIZE') || msg.includes('maxBytes')
-          ? '单文件超过 128 KB，请改用「直连App」页签的阅读直连或 32 MB 本机下载！'
+          ? '单文件超过 128 KB：请先在 Termux 运行 python pack_book.py 打包分片，再到 Download/GlassRead/ 多选导入！'
           : `导入失败：${msg}`
       this.statusMessage.set(friendly)
-      safeToast(friendly, { durationMs: 3400 })
+      safeToast(friendly, { durationMs: 3600 })
     }
   }
 

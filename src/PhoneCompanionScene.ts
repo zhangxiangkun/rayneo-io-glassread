@@ -88,7 +88,7 @@ export class PhoneCompanionScene extends UIScene {
 
   protected override onCreate(): void {
     super.onCreate()
-    void phoneShell.setPage('镜阅 Reader · 直连App', false)
+    void phoneShell.setPage('镜阅 Reader · 书架与导入', false)
     this.offBack = phoneShell.onBack(() => {
       if (this.activeTabIndex.get() !== 0) {
         this.selectTab(0)
@@ -115,7 +115,7 @@ export class PhoneCompanionScene extends UIScene {
     this.syncBtnWidth.set(Math.max(120, cw - 44 - this.portInputWidth.get()))
     const bodyH = Math.max(360, size.height - 84)
     this.tabBodyHeight.set(bodyH)
-    this.shelfListHeight.set(Math.max(160, bodyH - 360))
+    this.shelfListHeight.set(Math.max(160, bodyH - 380))
     this.legadoListHeight.set(Math.max(180, bodyH - 340))
     this.chapterListHeight.set(Math.max(260, bodyH - 76))
   }
@@ -123,10 +123,10 @@ export class PhoneCompanionScene extends UIScene {
   private selectTab(index: number): void {
     this.activeTabIndex.set(index)
     const titles = [
-      '镜阅 Reader · 直连App',
-      '镜阅 Reader · 本地书架',
+      '镜阅 Reader · 书架与导入',
       '镜阅 Reader · 章节目录',
       '镜阅 Reader · 设置',
+      '镜阅 Reader · 高级直连',
     ]
     void phoneShell.setPage(titles[index] ?? '镜阅 Reader', index !== 0)
   }
@@ -135,22 +135,22 @@ export class PhoneCompanionScene extends UIScene {
     return Page({ width: this.width, height: this.height }, [
       Column({}, [
         Row({ align: 'center' }, [
-          Button({ label: '直连App' })
+          Button({ label: '书架' })
             .design({ kind: 'primary' })
             .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
             .onClick(() => this.selectTab(0)),
           Space(6),
-          Button({ label: '书架' })
+          Button({ label: '目录' })
             .design({ kind: 'secondary' })
             .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
             .onClick(() => this.selectTab(1)),
           Space(6),
-          Button({ label: '目录' })
+          Button({ label: '设置' })
             .design({ kind: 'secondary' })
             .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
             .onClick(() => this.selectTab(2)),
           Space(6),
-          Button({ label: '设置' })
+          Button({ label: '直连' })
             .design({ kind: 'secondary' })
             .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
             .onClick(() => this.selectTab(3)),
@@ -161,12 +161,12 @@ export class PhoneCompanionScene extends UIScene {
         Space(10),
 
         this.activeTabIndex.get() === 0
-          ? this.ConnectTab()
+          ? this.ShelfTab()
           : this.activeTabIndex.get() === 1
-            ? this.ShelfTab()
+            ? this.ChaptersTab()
             : this.activeTabIndex.get() === 2
-              ? this.ChaptersTab()
-              : this.SettingsTab(),
+              ? this.SettingsTab()
+              : this.ConnectTab(),
       ]).style({
         width: Dimension.percent(1.0),
         height: Dimension.percent(1.0),
@@ -421,7 +421,7 @@ export class PhoneCompanionScene extends UIScene {
 
       Card({ width: this.contentWidth, padding: 12, backgroundColor: colors.surface }, [
         Row({ align: 'center' }, [
-          Button({ label: '导入本地书 (≤128KB)' })
+          Button({ label: '导入书包 / 电子书' })
             .design({ kind: 'primary' })
             .style({ width: this.halfBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
             .onClick(() => {
@@ -436,7 +436,7 @@ export class PhoneCompanionScene extends UIScene {
             }),
         ]),
         Space(6),
-        Text({ str: readerStore.statusMessage, maxLines: 2 }).style({
+        Text({ str: readerStore.statusMessage, maxLines: 3 }).style({
           width: Dimension.percent(1.0),
           fontSize: 12,
           textColor: colors.muted,
