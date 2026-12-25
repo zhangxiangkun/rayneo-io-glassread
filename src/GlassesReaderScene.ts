@@ -69,17 +69,21 @@ export class GlassesReaderScene extends UIScene {
   }
 
   protected override onInputEvent(event: InputEvent): void {
-    if (event instanceof IMUEvent) {
-      readerStore.handleImuEvent(event)
-      return
-    }
-    if (event instanceof KeyEvent) {
-      const key = (event.key ?? '').toLowerCase()
-      if (key === 'arrowleft' || key === 'arrowup' || key === 'pageup') {
-        void readerStore.prevPage()
-      } else if (key === 'arrowright' || key === 'arrowdown' || key === 'pagedown') {
-        void readerStore.nextPage()
+    try {
+      if (event instanceof IMUEvent) {
+        readerStore.handleImuEvent(event)
+        return
       }
+      if (event instanceof KeyEvent) {
+        const key = (event.key ?? '').toLowerCase()
+        if (key === 'arrowleft' || key === 'arrowup' || key === 'pageup') {
+          void readerStore.prevPage()
+        } else if (key === 'arrowright' || key === 'arrowdown' || key === 'pagedown') {
+          void readerStore.nextPage()
+        }
+      }
+    } catch {
+      // Never allow an input callback exception to interrupt glasses UI interaction.
     }
   }
 

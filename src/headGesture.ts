@@ -1,6 +1,6 @@
 export type HeadGestureKind = 'nod' | 'shake'
 export type HeadSensitivity = 'gentle' | 'normal' | 'firm'
-export type HeadAxisProfile = 'xy' | 'xz' | 'yz'
+export type HeadAxisProfile = 'xy' | 'xz' | 'yx' | 'yz' | 'zx' | 'zy'
 
 export interface HeadSensitivityConfig {
   readonly id: HeadSensitivity
@@ -15,36 +15,39 @@ export const HEAD_SENSITIVITIES: Record<HeadSensitivity, HeadSensitivityConfig> 
   gentle: {
     id: 'gentle',
     label: '轻柔',
-    gyroImpulseRad: 1.05,
-    gyroReturnRad: 0.65,
-    accelImpulseMs2: 1.8,
-    cooldownMs: 750,
+    gyroImpulseRad: 0.65,
+    gyroReturnRad: 0.35,
+    accelImpulseMs2: 1.1,
+    cooldownMs: 650,
   },
   normal: {
     id: 'normal',
     label: '标准',
-    gyroImpulseRad: 1.45,
-    gyroReturnRad: 0.9,
-    accelImpulseMs2: 2.4,
-    cooldownMs: 900,
+    gyroImpulseRad: 0.9,
+    gyroReturnRad: 0.45,
+    accelImpulseMs2: 1.5,
+    cooldownMs: 750,
   },
   firm: {
     id: 'firm',
     label: '干脆',
-    gyroImpulseRad: 1.95,
-    gyroReturnRad: 1.15,
-    accelImpulseMs2: 3.2,
-    cooldownMs: 1000,
+    gyroImpulseRad: 1.3,
+    gyroReturnRad: 0.65,
+    accelImpulseMs2: 2.2,
+    cooldownMs: 850,
   },
 }
 
 export const HEAD_AXIS_LABELS: Record<HeadAxisProfile, string> = {
   xy: '标准轴 (X点头 / Y摇头)',
-  xz: '备选轴1 (X点头 / Z摇头)',
-  yz: '备选轴2 (Y点头 / Z摇头)',
+  xz: '轴向2 (X点头 / Z摇头)',
+  yx: '轴向3 (Y点头 / X摇头)',
+  yz: '轴向4 (Y点头 / Z摇头)',
+  zx: '轴向5 (Z点头 / X摇头)',
+  zy: '轴向6 (Z点头 / Y摇头)',
 }
 
-export const HEAD_AXIS_ORDER: readonly HeadAxisProfile[] = ['xy', 'xz', 'yz']
+export const HEAD_AXIS_ORDER: readonly HeadAxisProfile[] = ['xy', 'xz', 'yx', 'yz', 'zx', 'zy']
 export const HEAD_SENSITIVITY_ORDER: readonly HeadSensitivity[] = ['gentle', 'normal', 'firm']
 
 export interface ImuSample {
@@ -60,13 +63,13 @@ interface PendingImpulse {
   readonly startMs: number
 }
 
-const MIN_RETURN_MS = 90
-const MAX_RETURN_MS = 750
-const DOMINANCE_RATIO = 1.35
+const MIN_RETURN_MS = 70
+const MAX_RETURN_MS = 1000
+const DOMINANCE_RATIO = 1.25
 
 /**
  * Two-phase (impulse + return) head gesture detector for smart glasses.
- * Requires the wearer to return their head to reading posture within 90–750 ms,
+ * Requires the wearer to return their head to reading posture within 70–1000 ms,
  * preventing accidental page turns when looking down or glancing around.
  */
 export class HeadGestureDetector {
@@ -100,13 +103,21 @@ export class HeadGestureDetector {
   }
 
   private pickAxes(x: number, y: number, z: number): { nod: number; shake: number } {
-    if (this.axisProfile === 'xz') {
-      return { nod: x, shake: z }
+    switch (this.axisProfile) {
+      case 'xz':
+        return { nod: x, shake: z }
+      case 'yx':
+        return { nod: y, shake: x }
+      case 'yz':
+        return { nod: y, shake: z }
+      case 'zx':
+        return { nod: z, shake: x }
+      case 'zy':
+        return { nod: z, shake: y }
+      case 'xy':
+      default:
+        return { nod: x, shake: y }
     }
-    if (this.axisProfile === 'yz') {
-      return { nod: y, shake: z }
-    }
-    return { nod: x, shake: y }
   }
 
   /**
@@ -128,7 +139,7 @@ export class HeadGestureDetector {
 
     if (this.pendingGyro) {
       const elapsed = now - this.pendingGyro.startMs
-      if (elapsed > MAX_RETURN_MS) {
+      if (elapsed < 0 || elapsed > MAX_RETURN_MS) {
         this.pendingGyro = null
       } else if (elapsed >= MIN_RETURN_MS) {
         const val = this.pendingGyro.kind === 'nod' ? nod : shake
@@ -192,19 +203,17 @@ export class HeadGestureDetector {
       return null
     }
 
-    // For accelerometer: vertical/forward delta (z/y) corresponds to nod, lateral (x) to shake
-    const nodDelta = Math.abs(dz) >= Math.abs(dy) ? dz : dy
-    const shakeDelta = dx
+    const { nod: nodDelta, shake: shakeDelta } = this.pickAxes(dx, dy, dz)
     const absNod = Math.abs(nodDelta)
     const absShake = Math.abs(shakeDelta)
 
     if (this.pendingAccel) {
       const elapsed = now - this.pendingAccel.startMs
-      if (elapsed > MAX_RETURN_MS) {
+      if (elapsed < 0 || elapsed > MAX_RETURN_MS) {
         this.pendingAccel = null
       } else if (elapsed >= MIN_RETURN_MS) {
         const val = this.pendingAccel.kind === 'nod' ? nodDelta : shakeDelta
-        if (val * this.pendingAccel.sign <= -cfg.accelImpulseMs2 * 0.55) {
+        if (val * this.pendingAccel.sign <= -cfg.accelImpulseMs2 * 0.5) {
           const detected = this.pendingAccel.kind
           this.pendingAccel = null
           this.cooldownUntilMs = now + cfg.cooldownMs

@@ -95,6 +95,21 @@ function stripExtension(name: string): string {
   return name.replace(/\.(txt|md|markdown|epub|docx|html|htm|xhtml|fb2|zip|text)$/i, '').trim() || '未命名书籍'
 }
 
+// Keep Toast.show isolated inside its own leaf function so the RayNeo compiler
+// only injects __requireBuildContext() here, never at the top of store methods
+// invoked from onInputEvent / setInterval / background init.
+function invokeToast(message: string, options?: Parameters<typeof Toast.show>[1]): void {
+  Toast.show(message, options)
+}
+
+function safeToast(message: string, options?: Parameters<typeof Toast.show>[1]): void {
+  try {
+    invokeToast(message, options)
+  } catch {
+    // Ignore when called outside an active UIScene UI event context.
+  }
+}
+
 function formatOverallPercent(
   chapterIndex: number,
   totalChapters: number,
@@ -183,6 +198,8 @@ export class ReaderStore {
   private autoTimer: ReturnType<typeof setInterval> | undefined
   private saveTimer: ReturnType<typeof setTimeout> | undefined
   private legadoSyncTimer: ReturnType<typeof setTimeout> | undefined
+  private hudFlashTimer: ReturnType<typeof setTimeout> | undefined
+  private hudFlashText = ''
   private initialized = false
   private turningChapter = false
 
@@ -267,12 +284,11 @@ export class ReaderStore {
           obj.headSensitivity === 'firm'
             ? obj.headSensitivity
             : fallback.headSensitivity
-        const headAxisProfile: HeadAxisProfile =
-          obj.headAxisProfile === 'xy' ||
-          obj.headAxisProfile === 'xz' ||
-          obj.headAxisProfile === 'yz'
-            ? obj.headAxisProfile
-            : fallback.headAxisProfile
+        const headAxisProfile: HeadAxisProfile = HEAD_AXIS_ORDER.includes(
+          obj.headAxisProfile as HeadAxisProfile,
+        )
+          ? (obj.headAxisProfile as HeadAxisProfile)
+          : fallback.headAxisProfile
         return {
           activeBookId: typeof obj.activeBookId === 'string' ? obj.activeBookId : fallback.activeBookId,
           fontPreset: preset,
@@ -430,7 +446,7 @@ export class ReaderStore {
   setLegadoPortPreset(port: string): void {
     this.legadoPort.set(port)
     this.schedulePersist()
-    Toast.show(`直连端口已设为 ${port}`, { durationMs: 1400 })
+    safeToast(`直连端口已设为 ${port}`, { durationMs: 1400 })
   }
 
   private async closeCurrentBookHandle(): Promise<void> {
@@ -482,7 +498,7 @@ export class ReaderStore {
       if (loaded.hasGarbledChars) {
         const msg = '检测到部分乱码，建议转换为 UTF-8 或使用「直连阅读 App」打开'
         this.statusMessage.set(msg)
-        Toast.show(msg, { durationMs: 3200 })
+        safeToast(msg, { durationMs: 3200 })
       } else {
         this.statusMessage.set(`正在阅读 [${formatBadge(book.format)}] 《${resolvedTitle}》`)
       }
@@ -494,7 +510,7 @@ export class ReaderStore {
       const msg = err instanceof Error ? err.message : String(err)
       this.pageText.set(`打开失败：${msg}`)
       this.statusMessage.set(`打开失败：${msg}`)
-      Toast.show(`打开失败：${msg}`, { durationMs: 2800 })
+      safeToast(`打开失败：${msg}`, { durationMs: 2800 })
     }
   }
 
@@ -511,15 +527,15 @@ export class ReaderStore {
       this.schedulePersist()
       if (list.length === 0) {
         this.legadoStatus.set('已连接「阅读」App，但书架暂时为空')
-        Toast.show('已连接，但手机书架为空', { durationMs: 2000 })
+        safeToast('已连接，但手机书架为空', { durationMs: 2000 })
       } else {
         this.legadoStatus.set(`已直连手机「阅读」App · 同步到 ${list.length} 本书（免导入）`)
-        Toast.show(`已同步 ${list.length} 本书`, { durationMs: 1800 })
+        safeToast(`已同步 ${list.length} 本书`, { durationMs: 1800 })
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       this.legadoStatus.set(msg)
-      Toast.show(msg, { durationMs: 3000 })
+      safeToast(msg, { durationMs: 3000 })
     }
   }
 
@@ -554,12 +570,12 @@ export class ReaderStore {
       await this.loadChapterIntoView(startChapter, book.durChapterPos, false)
 
       this.legadoStatus.set(`直连阅读中：《${book.name}》（共 ${mappedChapters.length} 章）`)
-      Toast.show(`已投送到眼镜：《${book.name}》`, { durationMs: 2000 })
+      safeToast(`已投送到眼镜：《${book.name}》`, { durationMs: 2000 })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       this.pageText.set(`直连失败：${msg}`)
       this.legadoStatus.set(`直连失败：${msg}`)
-      Toast.show(msg, { durationMs: 2800 })
+      safeToast(msg, { durationMs: 2800 })
     }
   }
 
@@ -582,7 +598,7 @@ export class ReaderStore {
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       this.httpStatus.set(msg)
-      Toast.show(msg, { durationMs: 3000 })
+      safeToast(msg, { durationMs: 3000 })
     }
   }
 
@@ -642,11 +658,11 @@ export class ReaderStore {
       const kb = Math.max(1, Math.round(result.sizeBytes / 1024))
       this.httpStatus.set(`下载成功：${result.fileName}（${kb} KB），正在打开...`)
       await this.openBook(newBook.id, true)
-      Toast.show(`已下载并打开《${newBook.title}》`, { durationMs: 2200 })
+      safeToast(`已下载并打开《${newBook.title}》`, { durationMs: 2200 })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       this.httpStatus.set(`下载失败：${msg}`)
-      Toast.show(msg, { durationMs: 3000 })
+      safeToast(msg, { durationMs: 3000 })
     }
   }
 
@@ -717,7 +733,8 @@ export class ReaderStore {
       chapter.title.length > 13 ? `${chapter.title.slice(0, 13)}…` : chapter.title
 
     this.headerLeft.set(`${modeMark}${shortTitle} · ${shortChapter}`)
-    this.headerRight.set(`${headMark}${autoMark}${pct}% (${idx + 1}/${totalPages})`)
+    const rightPrefix = this.hudFlashText ? `${this.hudFlashText} · ` : `${headMark}${autoMark}`
+    this.headerRight.set(`${rightPrefix}${pct}% (${idx + 1}/${totalPages})`)
 
     if (this.activeLegadoBook) {
       if (persistProgress && this.syncLegadoProgress.get()) {
@@ -773,7 +790,7 @@ export class ReaderStore {
         return true
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        Toast.show(`加载下一章失败：${msg}`, { durationMs: 2200 })
+        safeToast(`加载下一章失败：${msg}`, { durationMs: 2200 })
         return false
       } finally {
         this.turningChapter = false
@@ -783,7 +800,7 @@ export class ReaderStore {
     if (this.autoPlaying.get()) {
       this.stopAutoPage()
     }
-    Toast.show('已经是全书最后一页了', { durationMs: 1600 })
+    safeToast('已经是全书最后一页了', { durationMs: 1600 })
     return false
   }
 
@@ -803,14 +820,14 @@ export class ReaderStore {
         return true
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err)
-        Toast.show(`加载上一章失败：${msg}`, { durationMs: 2200 })
+        safeToast(`加载上一章失败：${msg}`, { durationMs: 2200 })
         return false
       } finally {
         this.turningChapter = false
       }
     }
 
-    Toast.show('已经是全书第一页了', { durationMs: 1600 })
+    safeToast('已经是全书第一页了', { durationMs: 1600 })
     return false
   }
 
@@ -821,10 +838,10 @@ export class ReaderStore {
     this.turningChapter = true
     try {
       await this.loadChapterIntoView(listPosition, 0, false)
-      Toast.show(`已跳转：${list[listPosition].title}`, { durationMs: 1500 })
+      safeToast(`已跳转：${list[listPosition].title}`, { durationMs: 1500 })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      Toast.show(`跳转章节失败：${msg}`, { durationMs: 2200 })
+      safeToast(`跳转章节失败：${msg}`, { durationMs: 2200 })
     } finally {
       this.turningChapter = false
     }
@@ -835,7 +852,7 @@ export class ReaderStore {
     if (this.currentChapterIndex + 1 < total) {
       await this.jumpToChapter(this.currentChapterIndex + 1)
     } else {
-      Toast.show('已是最后一章', { durationMs: 1500 })
+      safeToast('已是最后一章', { durationMs: 1500 })
     }
   }
 
@@ -854,7 +871,7 @@ export class ReaderStore {
     this.pages = paginateText(this.currentChapterText, preset)
     this.currentPageIndex = findPageForOffset(this.pages, anchorOffset)
     this.renderCurrentPage(true)
-    Toast.show(`已切换为${FONT_PRESETS[preset].shortLabel}`, { durationMs: 1400 })
+    safeToast(`已切换为${FONT_PRESETS[preset].shortLabel}`, { durationMs: 1400 })
   }
 
   cycleFontPreset(): void {
@@ -866,10 +883,10 @@ export class ReaderStore {
   toggleAutoPage(): void {
     if (this.autoPlaying.get()) {
       this.stopAutoPage()
-      Toast.show('已暂停自动翻页', { durationMs: 1400 })
+      safeToast('已暂停自动翻页', { durationMs: 1400 })
     } else {
       this.startAutoPage()
-      Toast.show(`自动翻页已开启（${this.autoIntervalSec.get()}秒/页）`, { durationMs: 1600 })
+      safeToast(`自动翻页已开启（${this.autoIntervalSec.get()}秒/页）`, { durationMs: 1600 })
     }
   }
 
@@ -907,7 +924,7 @@ export class ReaderStore {
       this.startAutoPage()
     }
     this.schedulePersist()
-    Toast.show(`自动翻页间隔：${next} 秒/页`, { durationMs: 1400 })
+    safeToast(`自动翻页间隔：${next} 秒/页`, { durationMs: 1400 })
   }
 
   async nextBook(): Promise<void> {
@@ -922,13 +939,13 @@ export class ReaderStore {
 
     const list = this.books.get()
     if (list.length <= 1) {
-      Toast.show('本地书架只有 1 本书，可在手机端直连阅读 App 或导入电子书', { durationMs: 2400 })
+      safeToast('本地书架只有 1 本书，可在手机端直连阅读 App 或导入电子书', { durationMs: 2400 })
       return
     }
     const idx = list.findIndex(b => b.id === this.activeBookId.get())
     const next = list[(idx + 1) % list.length]
     await this.openBook(next.id, true)
-    Toast.show(`切换书籍：《${next.title}》`, { durationMs: 1800 })
+    safeToast(`切换书籍：《${next.title}》`, { durationMs: 1800 })
   }
 
   async importLocalFiles(): Promise<void> {
@@ -971,7 +988,7 @@ export class ReaderStore {
           ? `已导入《${newBooks[0].title}》并同步到眼镜`
           : `已导入 ${newBooks.length} 本电子书，正在阅读《${newBooks[0].title}》`
       this.statusMessage.set(tip)
-      Toast.show(tip, { durationMs: 2400 })
+      safeToast(tip, { durationMs: 2400 })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       const friendly =
@@ -979,7 +996,7 @@ export class ReaderStore {
           ? '单文件超过 128 KB，请改用「直连App」页签的阅读直连或 32 MB 本机下载！'
           : `导入失败：${msg}`
       this.statusMessage.set(friendly)
-      Toast.show(friendly, { durationMs: 3400 })
+      safeToast(friendly, { durationMs: 3400 })
     }
   }
 
@@ -989,7 +1006,7 @@ export class ReaderStore {
       const text = raw ? normalizeText(raw) : ''
       if (!text) {
         this.statusMessage.set('剪贴板为空，请先复制文章或小说正文')
-        Toast.show('剪贴板里没有文本内容', { durationMs: 2000 })
+        safeToast('剪贴板里没有文本内容', { durationMs: 2000 })
         return
       }
 
@@ -1027,17 +1044,17 @@ export class ReaderStore {
       await this.persistNow()
 
       await this.openBook(newBook.id, true)
-      Toast.show(`已从剪贴板创建《${title}》`, { durationMs: 2200 })
+      safeToast(`已从剪贴板创建《${title}》`, { durationMs: 2200 })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       this.statusMessage.set(`读取剪贴板失败：${msg}`)
-      Toast.show('未获得剪贴板权限或读取失败', { durationMs: 2400 })
+      safeToast('未获得剪贴板权限或读取失败', { durationMs: 2400 })
     }
   }
 
   async deleteBook(bookId: string): Promise<void> {
     if (bookId === DEMO_BOOK_ID) {
-      Toast.show('内置示例指南不可删除', { durationMs: 1800 })
+      safeToast('内置示例指南不可删除', { durationMs: 1800 })
       return
     }
     const shelf = this.books.get()
@@ -1065,7 +1082,7 @@ export class ReaderStore {
     if (this.activeBookId.get() === bookId && remaining.length > 0) {
       await this.openBook(remaining[0].id, true)
     }
-    Toast.show(`已删除《${target.title}》`, { durationMs: 1600 })
+    safeToast(`已删除《${target.title}》`, { durationMs: 1600 })
   }
 
   private applyHeadConfig(
@@ -1090,7 +1107,7 @@ export class ReaderStore {
   setHeadSensitivity(level: HeadSensitivity): void {
     this.applyHeadConfig(level, this.currentHeadAxis, this.currentHeadInvert)
     this.schedulePersist()
-    Toast.show(`头控灵敏度：${HEAD_SENSITIVITIES[level].label}`, { durationMs: 1400 })
+    safeToast(`头控灵敏度：${HEAD_SENSITIVITIES[level].label}`, { durationMs: 1400 })
   }
 
   cycleHeadAxis(): void {
@@ -1098,13 +1115,13 @@ export class ReaderStore {
     const next = HEAD_AXIS_ORDER[(idx + 1) % HEAD_AXIS_ORDER.length]
     this.applyHeadConfig(this.currentHeadSensitivity, next, this.currentHeadInvert)
     this.schedulePersist()
-    Toast.show(`已切换：${HEAD_AXIS_LABELS[next]}`, { durationMs: 1800 })
+    safeToast(`已切换：${HEAD_AXIS_LABELS[next]}`, { durationMs: 1800 })
   }
 
   toggleHeadInvert(): void {
     this.applyHeadConfig(this.currentHeadSensitivity, this.currentHeadAxis, !this.currentHeadInvert)
     this.schedulePersist()
-    Toast.show(this.headMappingLabel.get(), { durationMs: 1800 })
+    safeToast(this.headMappingLabel.get(), { durationMs: 1800 })
   }
 
   private syncHeadControlUi(active: boolean, statusText?: string): void {
@@ -1120,7 +1137,7 @@ export class ReaderStore {
   async toggleHeadControl(): Promise<void> {
     if (this.headControlEnabled.get()) {
       await this.stopHeadControl()
-      Toast.show('已关闭点头/摇头翻页', { durationMs: 1400 })
+      safeToast('已关闭点头/摇头翻页', { durationMs: 1400 })
     } else {
       await this.startHeadControl()
     }
@@ -1135,7 +1152,7 @@ export class ReaderStore {
       if (!caps.available || caps.components.length === 0) {
         const msg = '当前眼镜未连接或不支持 IMU 头控传感器'
         this.syncHeadControlUi(false, msg)
-        Toast.show(msg, { durationMs: 2600 })
+        safeToast(msg, { durationMs: 2600 })
         return
       }
 
@@ -1144,7 +1161,7 @@ export class ReaderStore {
       if (!hasGyro && !hasAccel) {
         const msg = '当前设备缺少陀螺仪与加速度计支持'
         this.syncHeadControlUi(false, msg)
-        Toast.show(msg, { durationMs: 2600 })
+        safeToast(msg, { durationMs: 2600 })
         return
       }
 
@@ -1153,7 +1170,7 @@ export class ReaderStore {
 
       const minHz = Math.max(1, caps.minFrequencyHz || 10)
       const maxHz = Math.max(minHz, caps.maxFrequencyHz || 50)
-      const frequencyHz = Math.min(maxHz, Math.max(minHz, 30))
+      const frequencyHz = Math.min(maxHz, Math.max(minHz, 20))
       const coordinateFrame = caps.coordinateFrames.includes('device')
         ? 'device'
         : (caps.coordinateFrames[0] ?? 'device')
@@ -1176,10 +1193,10 @@ export class ReaderStore {
         frequencyHz,
       })
 
-      const sensorName = hasGyro ? '陀螺仪' : '加速度计降级'
-      const msg = `头控已开启（${sensorName} ${this.imuLease.frequencyHz}Hz）· 轻点头下一页 / 轻摇头上一页`
+      const sensorName = hasGyro ? '陀螺仪' : '加速度计'
+      const msg = `头控已开启（${sensorName} ${this.imuLease.frequencyHz}Hz · ${this.imuLease.coordinateFrame}）· 轻点头下一页 / 轻摇头上一页`
       this.syncHeadControlUi(true, msg)
-      Toast.show('点头下一页 · 摇头上一页 已开启', { durationMs: 2000 })
+      safeToast('点头下一页 · 摇头上一页 已开启', { durationMs: 2000 })
     } catch (err) {
       this.offImuStopped?.()
       this.offImuStopped = undefined
@@ -1189,8 +1206,20 @@ export class ReaderStore {
         ? '未授予传感器权限，请在手机授权后重试'
         : `开启头控失败：${msg}`
       this.syncHeadControlUi(false, friendly)
-      Toast.show(friendly, { durationMs: 2800 })
+      safeToast(friendly, { durationMs: 2800 })
     }
+  }
+
+  private flashHud(text: string): void {
+    this.hudFlashText = text
+    if (this.hudFlashTimer !== undefined) {
+      clearTimeout(this.hudFlashTimer)
+    }
+    this.hudFlashTimer = setTimeout(() => {
+      this.hudFlashTimer = undefined
+      this.hudFlashText = ''
+      this.renderCurrentPage(false)
+    }, 1200)
   }
 
   async stopHeadControl(): Promise<void> {
@@ -1214,25 +1243,23 @@ export class ReaderStore {
 
   handleImuEvent(event: IMUEvent): void {
     if (!this.headControlEnabled.get()) return
-    const nowFallback = Date.now()
+    const nowMs = Date.now()
     let gesture: 'nod' | 'shake' | null = null
 
     if (this.imuUsesGyro && event.gyroscope) {
       const g = event.gyroscope
-      const timeMs = g.timestampUs > 0 ? g.timestampUs / 1000 : nowFallback
-      gesture = this.headDetector.feedGyroscope({ x: g.x, y: g.y, z: g.z, timeMs })
-      if (nowFallback - this.lastDebugUpdateMs >= 250) {
-        this.lastDebugUpdateMs = nowFallback
+      gesture = this.headDetector.feedGyroscope({ x: g.x, y: g.y, z: g.z, timeMs: nowMs })
+      if (nowMs - this.lastDebugUpdateMs >= 350) {
+        this.lastDebugUpdateMs = nowMs
         this.headLiveDebug.set(
           `陀螺仪 (rad/s) X:${g.x.toFixed(2)}  Y:${g.y.toFixed(2)}  Z:${g.z.toFixed(2)}`,
         )
       }
-    } else if (!this.imuUsesGyro && event.accelerometer) {
+    } else if (event.accelerometer) {
       const a = event.accelerometer
-      const timeMs = a.timestampUs > 0 ? a.timestampUs / 1000 : nowFallback
-      gesture = this.headDetector.feedAccelerometer({ x: a.x, y: a.y, z: a.z, timeMs })
-      if (nowFallback - this.lastDebugUpdateMs >= 250) {
-        this.lastDebugUpdateMs = nowFallback
+      gesture = this.headDetector.feedAccelerometer({ x: a.x, y: a.y, z: a.z, timeMs: nowMs })
+      if (nowMs - this.lastDebugUpdateMs >= 350) {
+        this.lastDebugUpdateMs = nowMs
         this.headLiveDebug.set(
           `加速度 (m/s²) X:${a.x.toFixed(2)}  Y:${a.y.toFixed(2)}  Z:${a.z.toFixed(2)}`,
         )
@@ -1245,11 +1272,11 @@ export class ReaderStore {
     const gestureName = gesture === 'nod' ? '点头' : '摇头'
     if (goNext) {
       this.headStatus.set(`识别到「${gestureName}」→ 下一页`)
-      Toast.show(`${gestureName} · 下一页`, { durationMs: 900, replace: true })
+      this.flashHud(`${gestureName}·下页`)
       void this.nextPage()
     } else {
       this.headStatus.set(`识别到「${gestureName}」→ 上一页`)
-      Toast.show(`${gestureName} · 上一页`, { durationMs: 900, replace: true })
+      this.flashHud(`${gestureName}·上页`)
       void this.prevPage()
     }
   }
@@ -1257,6 +1284,10 @@ export class ReaderStore {
   dispose(): void {
     this.stopAutoPage()
     void this.stopHeadControl()
+    if (this.hudFlashTimer !== undefined) {
+      clearTimeout(this.hudFlashTimer)
+      this.hudFlashTimer = undefined
+    }
     if (this.saveTimer !== undefined) {
       clearTimeout(this.saveTimer)
       this.saveTimer = undefined
