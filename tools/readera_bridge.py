@@ -537,11 +537,7 @@ def handle_raw_wss_client(ctx, raw_sock, addr, roots):
 def start_wss_server(wss_port, cert_path, key_path, roots):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
-    # Force TLS 1.2 and disable session tickets to avoid OpenSSL 4.x TLS 1.3
-    # post-handshake NewSessionTicket stalls with mobile BoringSSL/Dart clients.
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
-    ctx.options |= ssl.OP_NO_TICKET
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -645,7 +641,7 @@ def main():
     copied = try_copy_clipboard(pair_loopback)
 
     print("=" * 60)
-    print("镜阅 Reader · ReadEra 本地书库加密桥接已启动！(v3 EC-P256 TLS1.2)")
+    print("镜阅 Reader · ReadEra 本地书库加密桥接已启动！(v4 EC-P256 TLS1.2/1.3)")
     print("=" * 60)
     print("已发现的手机书库目录：")
     for label, path in roots.items():
