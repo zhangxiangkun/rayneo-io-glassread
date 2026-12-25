@@ -2,7 +2,6 @@ import {
   clipboard,
   files,
   IMUEvent,
-  resources,
   sensors,
   state,
   storage,
@@ -78,6 +77,20 @@ const KEY_PREFS = 'glassread_prefs_v2'
 const DEMO_BOOK_ID = 'builtin_demo_guide'
 const AUTO_SPEEDS = [4, 6, 10, 15] as const
 
+const BUILTIN_DEMO_TEXT = `第一章 快速上手：旋钮与点头翻页
+
+欢迎使用镜阅 Reader！戴上雷鸟 iO 眼镜即可直接看书。
+
+转动右镜腿旋钮选中「下页」按确认键翻页；点「头控」开启后，轻点头回正翻下一页，轻摇头回正翻上一页。
+
+第二章 连接手机里的 ReadEra 书库
+
+ReadEra 读的是手机本地文件夹（如 Books / Download / ReadEra/Books）。在手机开启本机 HTTP 目录服务指向该文件夹后，到「直连App」页签点「扫描书库目录」，点击书名即可下载（最高 32 MB）并投送到眼镜阅读。
+
+第三章 支持的电子书格式
+
+现已原生支持 EPUB（按章懒加载）、TXT、DOCX、Markdown、HTML、FB2 与 ZIP 压缩包，也可在「书架」页签用剪贴板一键导入任意正文。祝你阅读愉快！`
+
 function stripExtension(name: string): string {
   return name.replace(/\.(txt|md|markdown|epub|docx|html|htm|xhtml|fb2|zip|text)$/i, '').trim() || '未命名书籍'
 }
@@ -104,9 +117,9 @@ export class ReaderStore {
 
   // Active reading HUD display states
   readonly activeBookId = state(DEMO_BOOK_ID)
-  readonly bookTitle = state('镜阅使用指南')
-  readonly chapterTitle = state('第一章 免手动导入')
-  readonly pageText = state('正在加载书籍...')
+  readonly bookTitle = state('镜阅使用指南 (示例)')
+  readonly chapterTitle = state('第一章 快速上手：旋钮与点头翻页')
+  readonly pageText = state('')
   readonly pageIndicator = state('1 / 1')
   readonly progressText = state('0%')
   readonly progressPercent = state(0)
@@ -173,11 +186,29 @@ export class ReaderStore {
   private initialized = false
   private turningChapter = false
 
+  constructor() {
+    // Synchronously prepare the built-in guide so frame 0 renders immediately with zero bridge I/O.
+    const bytes = new TextEncoder().encode(BUILTIN_DEMO_TEXT)
+    const demoLoaded = openFlatBytesEbook(bytes, 'txt', '镜阅使用指南 (示例)')
+    this.loadedEbook = demoLoaded
+    this.chapters.set(demoLoaded.chapters)
+    const firstCh = demoLoaded.chapters[0]
+    const chText = firstCh
+      ? BUILTIN_DEMO_TEXT.slice(firstCh.startOffset ?? 0, firstCh.endOffset ?? BUILTIN_DEMO_TEXT.length).trim()
+      : BUILTIN_DEMO_TEXT
+    this.currentChapterText = chText
+    this.pages = paginateText(chText, this.currentFontPreset)
+    this.currentChapterIndex = 0
+    this.currentPageIndex = 0
+    this.renderCurrentPage(false)
+  }
+
   async init(): Promise<void> {
     if (this.initialized) return
     this.initialized = true
 
-    const savedPrefs = await this.loadPrefs()
+    // Fetch prefs and bookshelf in parallel to minimize startup latency.
+    const [savedPrefs, shelf] = await Promise.all([this.loadPrefs(), this.loadShelf()])
     this.applyFontPresetState(savedPrefs.fontPreset)
     this.autoIntervalSec.set(savedPrefs.autoIntervalSec)
     this.legadoPort.set(savedPrefs.legadoPort)
@@ -187,15 +218,23 @@ export class ReaderStore {
     this.syncAutoLabels()
     this.syncLegadoLabel()
 
-    const shelf = await this.loadShelf()
     this.books.set(shelf)
     this.updateShelfSummary(shelf)
 
-    const targetId = shelf.some(b => b.id === savedPrefs.activeBookId)
-      ? savedPrefs.activeBookId
-      : shelf[0].id
+    const targetBook = shelf.find(b => b.id === savedPrefs.activeBookId) ?? shelf[0]
+    if (!targetBook) return
 
-    await this.openBook(targetId, false)
+    // Skip redundant I/O if we are already displaying the built-in guide at its initial position.
+    if (
+      targetBook.id === DEMO_BOOK_ID &&
+      targetBook.chapterIndex === 0 &&
+      targetBook.charOffset === 0 &&
+      savedPrefs.fontPreset === 'medium'
+    ) {
+      return
+    }
+
+    await this.openBook(targetBook.id, false)
   }
 
   private async loadPrefs(): Promise<ReaderPrefs> {
@@ -418,9 +457,7 @@ export class ReaderStore {
 
       let loaded: LoadedEbook
       if (book.source === 'builtin') {
-        const resPath = await resources.resolvePath(book.filePath)
-        const raw = await files.promises.readFile(resPath, 'utf8')
-        const bytes = new TextEncoder().encode(typeof raw === 'string' ? raw : String(raw))
+        const bytes = new TextEncoder().encode(BUILTIN_DEMO_TEXT)
         loaded = openFlatBytesEbook(bytes, 'txt', book.title)
       } else {
         loaded = await openLocalEbook(book.filePath, book.format, book.title)

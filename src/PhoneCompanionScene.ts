@@ -10,13 +10,11 @@ import {
   Scroll,
   Section,
   Space,
-  Tab,
   Text,
   TextField,
   UIScene,
   phoneShell,
   state,
-  tabController,
   type DesignTokenOverrides,
   type Size,
   type UI,
@@ -76,7 +74,6 @@ export class PhoneCompanionScene extends UIScene {
   private readonly portInputWidth = state(104)
   private readonly syncBtnWidth = state(188)
 
-  private readonly tabs = tabController({ initialIndex: 0 })
   private readonly activeTabIndex = state(0)
   private offBack: (() => void) | undefined
 
@@ -125,7 +122,6 @@ export class PhoneCompanionScene extends UIScene {
 
   private selectTab(index: number): void {
     this.activeTabIndex.set(index)
-    this.tabs.select(index)
     const titles = [
       '镜阅 Reader · 直连App',
       '镜阅 Reader · 本地书架',
@@ -164,15 +160,13 @@ export class PhoneCompanionScene extends UIScene {
         }),
         Space(10),
 
-        Tab({ controller: this.tabs }, [
-          this.ConnectTab(),
-          this.ShelfTab(),
-          this.ChaptersTab(),
-          this.SettingsTab(),
-        ]).style({
-          width: this.contentWidth,
-          height: this.tabBodyHeight,
-        }),
+        this.activeTabIndex.get() === 0
+          ? this.ConnectTab()
+          : this.activeTabIndex.get() === 1
+            ? this.ShelfTab()
+            : this.activeTabIndex.get() === 2
+              ? this.ChaptersTab()
+              : this.SettingsTab(),
       ]).style({
         width: Dimension.percent(1.0),
         height: Dimension.percent(1.0),
