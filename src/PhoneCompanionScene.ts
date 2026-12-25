@@ -104,19 +104,19 @@ export class PhoneCompanionScene extends UIScene {
     super.onResize(size)
     this.width.set(size.width)
     this.height.set(size.height)
-    const cw = Math.max(280, size.width - 32)
+    const cw = Math.max(260, size.width - 36)
     this.contentWidth.set(cw)
-    this.navBtnWidth.set(Math.floor((cw - 18) / 4))
-    this.halfBtnWidth.set(Math.floor((cw - 36) / 2))
-    this.thirdBtnWidth.set(Math.floor((cw - 44) / 3))
-    this.bookTextWidth.set(Math.max(120, cw - 156))
-    this.legadoTextWidth.set(Math.max(150, cw - 104))
-    this.portInputWidth.set(Math.max(88, Math.floor((cw - 36) * 0.34)))
-    this.syncBtnWidth.set(Math.max(130, cw - 36 - this.portInputWidth.get()))
+    this.navBtnWidth.set(Math.floor((cw - 24) / 4))
+    this.halfBtnWidth.set(Math.floor((cw - 44) / 2))
+    this.thirdBtnWidth.set(Math.floor((cw - 52) / 3))
+    this.bookTextWidth.set(Math.max(110, cw - 164))
+    this.legadoTextWidth.set(Math.max(140, cw - 112))
+    this.portInputWidth.set(Math.max(82, Math.floor((cw - 44) * 0.32)))
+    this.syncBtnWidth.set(Math.max(120, cw - 44 - this.portInputWidth.get()))
     const bodyH = Math.max(360, size.height - 84)
     this.tabBodyHeight.set(bodyH)
     this.shelfListHeight.set(Math.max(160, bodyH - 360))
-    this.legadoListHeight.set(Math.max(160, bodyH - 360))
+    this.legadoListHeight.set(Math.max(180, bodyH - 340))
     this.chapterListHeight.set(Math.max(260, bodyH - 76))
   }
 
@@ -184,31 +184,37 @@ export class PhoneCompanionScene extends UIScene {
   private ConnectTab(): UI {
     return Scroll({ axis: 'vertical' }, [
       Column({}, [
-        Section('ReadEra / 手机书库目录直连（免手打文件名 · 最高 32MB）'),
+        Section('ReadEra / Termux 加密书库直连（无大小限制 · 全部格式）'),
         Space(6),
         Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
           Text({
-            str: 'ReadEra 读的是你手机本地文件夹（如 Books / Download / ReadEra/Books）。在手机开启本机 HTTP 目录服务指向该文件夹后，点「扫描书库」即可直接选书并在眼镜上看（支持 EPUB / TXT / DOCX / MD / HTML / FB2 / ZIP）：',
+            str: '在 Termux 运行 python readera_bridge.py，复制终端输出的 wss:// 配对码后点下方按钮一键配对（首次弹出授权请点允许）：',
           }).style({
             width: Dimension.percent(1.0),
             fontSize: 12,
             textColor: colors.muted,
           }),
           Space(8),
+          TextField({
+            bind: readerStore.wssPairingCode,
+            placeholder: 'wss://127.0.0.1:8443/books#<64位指纹>',
+          })
+            .design({})
+            .style({ width: Dimension.percent(1.0), height: 42, fontSize: 12 }),
+          Space(8),
           Row({ align: 'center' }, [
-            TextField({
-              bind: readerStore.httpPort,
-              placeholder: '端口 8080',
-              keyboardType: 'number',
-            })
-              .design({})
-              .style({ width: this.portInputWidth, height: 42, fontSize: 14 }),
-            Space(8),
-            Button({ label: '扫描书库目录' })
+            Button({ label: '粘贴配对码并连接' })
               .design({ kind: 'primary' })
-              .style({ width: this.syncBtnWidth, height: 42, borderRadius: 10, fontSize: 14 })
+              .style({ width: this.halfBtnWidth, height: 42, borderRadius: 10, fontSize: 13 })
               .onClick(() => {
-                void readerStore.scanLocalDirectory('/')
+                void readerStore.pasteAndConnectWssBridge()
+              }),
+            Space(8),
+            Button({ label: '重连并扫描' })
+              .design({ kind: 'secondary' })
+              .style({ width: this.halfBtnWidth, height: 42, borderRadius: 10, fontSize: 13 })
+              .onClick(() => {
+                void readerStore.connectAndScanWssBridge('/')
               }),
           ]),
           Space(8),
@@ -228,7 +234,7 @@ export class PhoneCompanionScene extends UIScene {
             }),
           ]),
           Space(6),
-          Text({ str: readerStore.httpStatus, maxLines: 2 }).style({
+          Text({ str: readerStore.httpStatus, maxLines: 3 }).style({
             width: Dimension.percent(1.0),
             fontSize: 12,
             textColor: colors.muted,

@@ -25,9 +25,9 @@
 ## 快速安装到安卓手机 + 雷鸟 iO 真机
 
 ### 1. 直接下载现成安装包（无需编译）
-- 下载仓库中的 [`release/TxtReader-v0.4.2.rpk`](release/TxtReader-v0.4.2.rpk) 到安卓手机的 `Download` 目录。
+- 下载仓库中的 [`release/TxtReader-v0.5.0.rpk`](release/TxtReader-v0.5.0.rpk) 到安卓手机的 `Download` 目录。
 - 确保雷鸟 iO 眼镜固件 ≥ `1.0.7.11` 并已配对 **雷鸟 AI 眼镜 App**。
-- 在雷鸟 AI 眼镜 App → 右上角个人中心 → 底部打开 **开发者模式** → 进入 **DevTool** → **导入 RPK**，选择 `TxtReader-v0.4.2.rpk`。
+- 在雷鸟 AI 眼镜 App → 右上角个人中心 → 底部打开 **开发者模式** → 进入 **DevTool** → **导入 RPK**，选择 `TxtReader-v0.5.0.rpk`。
 - 在 Park 的 **「我的」** 中点击 **打开** 即可在眼镜与手机双端同步使用。
 
 ### 2. 配合 ReadEra 使用（免手打文件名、最高 32 MB）

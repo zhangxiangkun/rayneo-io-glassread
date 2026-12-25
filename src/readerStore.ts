@@ -45,6 +45,7 @@ import {
   type FontPreset,
   type TextPage,
 } from './txtParser'
+import { parseWssPairingCode, WssBridgeSession } from './wssBridgeClient'
 
 export interface BookMeta {
   readonly id: string
@@ -66,6 +67,7 @@ interface ReaderPrefs {
   autoIntervalSec: number
   legadoPort: string
   httpPort: string
+  wssPairingCode: string
   syncLegadoProgress: boolean
   headSensitivity: HeadSensitivity
   headAxisProfile: HeadAxisProfile
@@ -173,7 +175,8 @@ export class ReaderStore {
 
   readonly httpPort = state('8080')
   readonly httpFilePath = state('')
-  readonly httpStatus = state('开启手机本机 HTTP 目录服务（指向 ReadEra 书库）后点「扫描目录」')
+  readonly wssPairingCode = state('')
+  readonly httpStatus = state('在 Termux 运行 readera_bridge.py 后，点「粘贴配对码并连接」即可免大小限制看书')
 
   // Local shelf status
   readonly statusMessage = state('支持 EPUB / TXT / DOCX / MD / HTML / FB2 / ZIP')
@@ -184,6 +187,7 @@ export class ReaderStore {
   private currentHeadAxis: HeadAxisProfile = 'xy'
   private currentHeadInvert = false
   private readonly headDetector = new HeadGestureDetector()
+  private readonly wssBridge = new WssBridgeSession()
   private imuLease: IMULease | null = null
   private imuUsesGyro = true
   private offImuStopped: (() => void) | undefined
@@ -230,6 +234,7 @@ export class ReaderStore {
     this.autoIntervalSec.set(savedPrefs.autoIntervalSec)
     this.legadoPort.set(savedPrefs.legadoPort)
     this.httpPort.set(savedPrefs.httpPort)
+    this.wssPairingCode.set(savedPrefs.wssPairingCode)
     this.syncLegadoProgress.set(savedPrefs.syncLegadoProgress)
     this.applyHeadConfig(savedPrefs.headSensitivity, savedPrefs.headAxisProfile, savedPrefs.headInvert)
     this.syncAutoLabels()
@@ -261,6 +266,7 @@ export class ReaderStore {
       autoIntervalSec: 6,
       legadoPort: '1122',
       httpPort: '8080',
+      wssPairingCode: '',
       syncLegadoProgress: true,
       headSensitivity: 'normal',
       headAxisProfile: 'xy',
@@ -295,6 +301,8 @@ export class ReaderStore {
           autoIntervalSec: sec,
           legadoPort: typeof obj.legadoPort === 'string' && obj.legadoPort ? obj.legadoPort : fallback.legadoPort,
           httpPort: typeof obj.httpPort === 'string' && obj.httpPort ? obj.httpPort : fallback.httpPort,
+          wssPairingCode:
+            typeof obj.wssPairingCode === 'string' ? obj.wssPairingCode : fallback.wssPairingCode,
           syncLegadoProgress:
             typeof obj.syncLegadoProgress === 'boolean'
               ? obj.syncLegadoProgress
@@ -383,6 +391,7 @@ export class ReaderStore {
         autoIntervalSec: this.autoIntervalSec.get(),
         legadoPort: this.legadoPort.get(),
         httpPort: this.httpPort.get(),
+        wssPairingCode: this.wssPairingCode.get(),
         syncLegadoProgress: this.syncLegadoProgress.get(),
         headSensitivity: this.currentHeadSensitivity,
         headAxisProfile: this.currentHeadAxis,
@@ -579,9 +588,64 @@ export class ReaderStore {
     }
   }
 
-  async scanLocalDirectory(subPath?: string): Promise<void> {
-    const port = this.httpPort.get().trim() || '8080'
+  async pasteAndConnectWssBridge(): Promise<void> {
+    try {
+      this.httpStatus.set('正在读取剪贴板里的 Termux 配对码...')
+      const raw = await clipboard.read()
+      if (!raw || !raw.trim()) {
+        const msg = '剪贴板为空，请先复制 Termux 终端里的 wss:// 配对码'
+        this.httpStatus.set(msg)
+        safeToast(msg, { durationMs: 2400 })
+        return
+      }
+      const pairing = parseWssPairingCode(raw)
+      this.wssPairingCode.set(pairing.normalizedCode)
+      this.schedulePersist()
+      await this.connectAndScanWssBridge('/')
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.httpStatus.set(msg)
+      safeToast(msg, { durationMs: 3000 })
+    }
+  }
+
+  async connectAndScanWssBridge(subPath?: string): Promise<void> {
     const targetPath = subPath ?? this.localDirPath.get()
+    try {
+      const pairing = parseWssPairingCode(this.wssPairingCode.get())
+      this.wssPairingCode.set(pairing.normalizedCode)
+      this.httpStatus.set(
+        this.wssBridge.isConnected
+          ? `正在扫描书库 ${targetPath}...`
+          : `正在建立加密连接（如弹出配对确认请点允许）...`,
+      )
+      await this.wssBridge.connect(pairing)
+      const entries = await this.wssBridge.listDirectory(targetPath)
+      this.localDirPath.set(targetPath.startsWith('/') ? targetPath : `/${targetPath}`)
+      this.localDirEntries.set(entries)
+      this.schedulePersist()
+      if (entries.length === 0) {
+        this.httpStatus.set(`目录 ${this.localDirPath.get()} 下暂无可阅读的电子书或子文件夹`)
+      } else {
+        const dirs = entries.filter(e => e.isDir).length
+        const books = entries.length - dirs
+        this.httpStatus.set(`已加密直连 · 目录 ${this.localDirPath.get()}：${books} 本书、${dirs} 个文件夹`)
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.httpStatus.set(msg)
+      safeToast(msg, { durationMs: 3200 })
+    }
+  }
+
+  async scanLocalDirectory(subPath?: string): Promise<void> {
+    const targetPath = subPath ?? this.localDirPath.get()
+    if (this.wssBridge.isConnected || this.wssPairingCode.get().trim().startsWith('wss://')) {
+      await this.connectAndScanWssBridge(targetPath)
+      return
+    }
+
+    const port = this.httpPort.get().trim() || '8080'
     this.httpStatus.set(`正在扫描 127.0.0.1:${port}${targetPath}...`)
     try {
       const entries = await listLocalHttpDirectory(port, targetPath)
@@ -616,7 +680,60 @@ export class ReaderStore {
       return
     }
     this.httpFilePath.set(entry.path)
+    if (this.wssBridge.isConnected || this.wssPairingCode.get().trim().startsWith('wss://')) {
+      await this.downloadFromWssBridge(entry.path)
+      return
+    }
     await this.downloadFromLocalHttp(entry.path)
+  }
+
+  async downloadFromWssBridge(virtualPath: string): Promise<void> {
+    try {
+      const pairing = parseWssPairingCode(this.wssPairingCode.get())
+      if (!this.wssBridge.isConnected) {
+        this.httpStatus.set('正在重连加密书库...')
+        await this.wssBridge.connect(pairing)
+      }
+      this.httpStatus.set('正在加密传输电子书到镜阅...')
+      let lastUiUpdate = 0
+      const result = await this.wssBridge.downloadBook(virtualPath, (received, total) => {
+        const now = Date.now()
+        if (now - lastUiUpdate < 180 && received < total) return
+        lastUiUpdate = now
+        const kb = Math.round(received / 1024)
+        const pct = total > 0 ? ` (${Math.round((received / total) * 100)}%)` : ''
+        this.httpStatus.set(`正在传输：${kb} KB${pct}`)
+      })
+
+      const now = Date.now()
+      const newBook: BookMeta = {
+        id: `wss_${now}`,
+        title: stripExtension(result.fileName),
+        author: '',
+        source: 'file',
+        format: result.format,
+        filePath: result.filePath,
+        sizeBytes: result.sizeBytes,
+        chapterIndex: 0,
+        charOffset: 0,
+        totalChapters: 1,
+        updatedAt: now,
+      }
+
+      const merged = [newBook, ...this.books.get()]
+      this.books.set(merged)
+      this.updateShelfSummary(merged)
+      await this.persistNow()
+
+      const kb = Math.max(1, Math.round(result.sizeBytes / 1024))
+      this.httpStatus.set(`传输完成：${result.fileName}（${kb} KB），正在眼镜端打开...`)
+      await this.openBook(newBook.id, true)
+      safeToast(`已同步到眼镜：《${newBook.title}》`, { durationMs: 2200 })
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      this.httpStatus.set(`传输失败：${msg}`)
+      safeToast(msg, { durationMs: 3200 })
+    }
   }
 
   /**
@@ -1284,6 +1401,7 @@ export class ReaderStore {
   dispose(): void {
     this.stopAutoPage()
     void this.stopHeadControl()
+    void this.wssBridge.disconnect()
     if (this.hudFlashTimer !== undefined) {
       clearTimeout(this.hudFlashTimer)
       this.hudFlashTimer = undefined
