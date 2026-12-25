@@ -367,23 +367,28 @@ def ws_read_message(reader: BufferedSocketReader):
 
 
 def handle_raw_wss_client(ctx, raw_sock, addr, roots):
+    import time
+    t0 = time.monotonic()
     tls_sock = None
     try:
-        print(f"[WSS] TCP accept: {addr[0]}:{addr[1]}")
+        print(f"[WSS +0.00s] TCP accept: {addr[0]}:{addr[1]}")
         raw_sock.settimeout(15.0)
         tls_sock = ctx.wrap_socket(raw_sock, server_side=True)
-        print(f"[WSS] TLS OK: {addr[0]}:{addr[1]} ({tls_sock.version()}, {tls_sock.cipher()})")
+        dt = time.monotonic() - t0
+        print(f"[WSS +{dt:.2f}s] TLS OK: {addr[0]}:{addr[1]} ({tls_sock.version()}, {tls_sock.cipher()}, pending={tls_sock.pending()})")
 
         # Read HTTP Upgrade headers (15s timeout during handshake only)
         raw_req = bytearray()
         while b"\r\n\r\n" not in raw_req:
             chunk = tls_sock.recv(4096)
             if not chunk:
-                print(f"[WSS] EOF before HTTP headers ({len(raw_req)}B) from {addr[0]}:{addr[1]}")
+                dt = time.monotonic() - t0
+                print(f"[WSS +{dt:.2f}s] EOF before HTTP headers ({len(raw_req)}B) from {addr[0]}:{addr[1]}")
                 return
             if not raw_req:
+                dt = time.monotonic() - t0
                 preview = chunk[:80].decode("iso-8859-1", errors="replace").replace("\r", "\\r").replace("\n", "\\n")
-                print(f"[WSS] First chunk ({len(chunk)}B): {preview}")
+                print(f"[WSS +{dt:.2f}s] First chunk ({len(chunk)}B): {preview}")
             raw_req.extend(chunk)
             if len(raw_req) > 32768:
                 return
@@ -438,7 +443,8 @@ def handle_raw_wss_client(ctx, raw_sock, addr, roots):
 
         # Clear handshake timeout so long-lived idle WebSocket sessions stay open
         tls_sock.settimeout(None)
-        print(f"[WSS] Connected: {addr[0]}:{addr[1]}")
+        dt = time.monotonic() - t0
+        print(f"[WSS +{dt:.2f}s] Connected: {addr[0]}:{addr[1]}")
 
         reader = BufferedSocketReader(tls_sock, leftover_bytes)
         while True:
@@ -517,7 +523,8 @@ def handle_raw_wss_client(ctx, raw_sock, addr, roots):
             ws_send_json(tls_sock, {"id": req_id, "ok": False, "type": "error", "error": f"Unknown op: {op}"})
 
     except (OSError, ssl.SSLError) as exc:
-        print(f"[WSS] Closed ({addr[0]}:{addr[1]}): {exc}")
+        dt = time.monotonic() - t0
+        print(f"[WSS +{dt:.2f}s] Closed ({addr[0]}:{addr[1]}): {exc}")
     finally:
         for sock in (tls_sock, raw_sock):
             if sock is not None:
@@ -530,10 +537,11 @@ def handle_raw_wss_client(ctx, raw_sock, addr, roots):
 def start_wss_server(wss_port, cert_path, key_path, roots):
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.load_cert_chain(certfile=cert_path, keyfile=key_path)
-    try:
-        ctx.set_alpn_protocols(["http/1.1"])
-    except Exception:
-        pass
+    # Force TLS 1.2 and disable session tickets to avoid OpenSSL 4.x TLS 1.3
+    # post-handshake NewSessionTicket stalls with mobile BoringSSL/Dart clients.
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+    ctx.options |= ssl.OP_NO_TICKET
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -637,7 +645,7 @@ def main():
     copied = try_copy_clipboard(pair_loopback)
 
     print("=" * 60)
-    print("镜阅 Reader · ReadEra 本地书库加密桥接已启动！(v2 EC-P256)")
+    print("镜阅 Reader · ReadEra 本地书库加密桥接已启动！(v3 EC-P256 TLS1.2)")
     print("=" * 60)
     print("已发现的手机书库目录：")
     for label, path in roots.items():
