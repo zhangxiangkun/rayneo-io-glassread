@@ -18,6 +18,7 @@ Usage on Android Termux:
 """
 
 from html.parser import HTMLParser
+from urllib.parse import unquote
 import hashlib
 import json
 import os
@@ -153,7 +154,12 @@ def extract_epub(path: str):
                     iid = elem.attrib.get("id")
                     href = elem.attrib.get("href")
                     if iid and href:
-                        resolved = posixpath.normpath(posixpath.join(opf_dir, href)) if opf_dir else href
+                        decoded_href = unquote(href)
+                        resolved = (
+                            posixpath.normpath(posixpath.join(opf_dir, decoded_href))
+                            if opf_dir
+                            else decoded_href
+                        )
                         manifest[iid] = resolved
             for elem in opf_root.iter():
                 tag = elem.tag.split("}")[-1].lower()
@@ -163,11 +169,17 @@ def extract_epub(path: str):
                         spine_paths.append(manifest[idref])
 
         if not spine_paths:
+            def _nat_key(s: str):
+                return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", s)]
+
             spine_paths = sorted(
-                n for n in names
-                if n.lower().endswith((".xhtml", ".html", ".htm"))
-                and "nav" not in n.lower()
-                and "toc" not in n.lower()
+                (
+                    n for n in names
+                    if n.lower().endswith((".xhtml", ".html", ".htm"))
+                    and "nav" not in n.lower()
+                    and "toc" not in n.lower()
+                ),
+                key=_nat_key,
             )
 
         chapters = []
@@ -289,18 +301,22 @@ def pack_single_book(src_path: str, out_base: str):
             except OSError:
                 pass
 
+    full_crc32 = zlib.crc32(raw_bytes) & 0xFFFFFFFF
     written_files = []
     for idx in range(total_parts):
         part_num = idx + 1
         chunk = gz_bytes[idx * MAX_PART_BYTES : (idx + 1) * MAX_PART_BYTES]
+        part_crc32 = zlib.crc32(chunk) & 0xFFFFFFFF
         meta = {
-            "v": 1,
+            "v": 2,
             "bookId": book_id,
             "title": title,
             "part": part_num,
             "total": total_parts,
             "totalRawBytes": len(raw_bytes),
             "totalGzBytes": len(gz_bytes),
+            "partCrc32": part_crc32,
+            "fullCrc32": full_crc32,
         }
         part_name = f"{safe_title}.p{part_num:02d}of{total_parts:02d}.zip"
         part_path = os.path.join(out_dir, part_name)

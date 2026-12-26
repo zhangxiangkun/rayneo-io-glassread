@@ -51,12 +51,17 @@ export async function openRappFileSource(filePath: string): Promise<RandomAccess
   }
 }
 
-export async function readRappFileBytes(filePath: string, maxBytes = 16 * 1024 * 1024): Promise<Uint8Array> {
+export async function readRappFileBytes(filePath: string, maxBytes = 32 * 1024 * 1024): Promise<Uint8Array> {
   const info = await files.promises.stat(filePath)
   const size = Number(info.size)
-  if (size <= 1024 * 1024) {
+  if (size <= CHUNK_SIZE) {
     const raw = await files.promises.readFile(filePath)
-    return raw instanceof Uint8Array ? raw : new Uint8Array(raw)
+    if (raw instanceof Uint8Array) {
+      return raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength
+        ? raw
+        : raw.slice()
+    }
+    return new Uint8Array(raw)
   }
   const source = await openRappFileSource(filePath)
   try {

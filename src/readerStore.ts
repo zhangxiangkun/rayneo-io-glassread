@@ -1087,7 +1087,12 @@ export class ReaderStore {
       const newBooks: BookMeta[] = []
       const partialProgress = new Map<
         string,
-        { title: string; receivedCount: number; totalParts: number }
+        {
+          title: string
+          receivedParts: readonly number[]
+          missingParts: readonly number[]
+          totalParts: number
+        }
       >()
 
       for (let idx = 0; idx < entries.length; idx++) {
@@ -1114,7 +1119,8 @@ export class ReaderStore {
           if (ingest.kind === 'partial') {
             partialProgress.set(ingest.bookId, {
               title: ingest.title,
-              receivedCount: ingest.receivedCount,
+              receivedParts: ingest.receivedParts,
+              missingParts: ingest.missingParts,
               totalParts: ingest.totalParts,
             })
             continue
@@ -1147,7 +1153,7 @@ export class ReaderStore {
         const sizeLabel = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`
         const tip =
           newBooks.length === 1
-            ? `已导入《${newBooks[0].title}》（${sizeLabel}）并同步到眼镜`
+            ? `已合并导入《${newBooks[0].title}》（${sizeLabel}）并同步到眼镜`
             : `已导入 ${newBooks.length} 本书，正在阅读《${newBooks[0].title}》`
         this.statusMessage.set(tip)
         safeToast(tip, { durationMs: 2600 })
@@ -1156,10 +1162,14 @@ export class ReaderStore {
 
       if (partialProgress.size > 0) {
         const first = Array.from(partialProgress.values())[0]
-        const remaining = first.totalParts - first.receivedCount
-        const tip = `《${first.title}》已收到 ${first.receivedCount}/${first.totalParts} 个分片，请再点「导入书包」选中剩余 ${remaining} 个分片即可自动合并！`
+        const gotText = first.receivedParts.join(',')
+        const missText =
+          first.missingParts.length <= 6
+            ? first.missingParts.join(',')
+            : `${first.missingParts.slice(0, 5).join(',')}等${first.missingParts.length}片`
+        const tip = `《${first.title}》已收第 ${gotText} 片（${first.receivedParts.length}/${first.totalParts}），还差第 ${missText} 片（任意顺序导入均可自动按序拼接）`
         this.statusMessage.set(tip)
-        safeToast(`已收到 ${first.receivedCount}/${first.totalParts} 片，请继续导入剩余分片`, {
+        safeToast(`已收 ${first.receivedParts.length}/${first.totalParts} 片，还差第 ${missText} 片`, {
           durationMs: 3200,
         })
       }
