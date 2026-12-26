@@ -1,4 +1,4 @@
-export type FontPreset = 'small' | 'medium' | 'large'
+export type FontPreset = 'micro' | 'xs' | 'small' | 'medium' | 'large'
 
 export interface FontPresetConfig {
   readonly id: FontPreset
@@ -10,13 +10,29 @@ export interface FontPresetConfig {
 }
 
 export const FONT_PRESETS: Record<FontPreset, FontPresetConfig> = {
+  micro: {
+    id: 'micro',
+    label: '极小 (12px · 8行)',
+    shortLabel: '极小',
+    fontSize: 12,
+    maxLines: 8,
+    unitsPerLine: 36,
+  },
+  xs: {
+    id: 'xs',
+    label: '超小 (15px · 7行)',
+    shortLabel: '超小',
+    fontSize: 15,
+    maxLines: 7,
+    unitsPerLine: 30,
+  },
   small: {
     id: 'small',
     label: '小字 (18px · 5行)',
     shortLabel: '小字',
     fontSize: 18,
     maxLines: 5,
-    unitsPerLine: 24,
+    unitsPerLine: 25,
   },
   medium: {
     id: 'medium',
@@ -36,7 +52,7 @@ export const FONT_PRESETS: Record<FontPreset, FontPresetConfig> = {
   },
 }
 
-export const FONT_PRESET_ORDER: readonly FontPreset[] = ['small', 'medium', 'large']
+export const FONT_PRESET_ORDER: readonly FontPreset[] = ['micro', 'xs', 'small', 'medium', 'large']
 
 export interface ChapterInfo {
   readonly index: number

@@ -1,6 +1,6 @@
 {
   "package": "com.glassread.txtreader",
-  "version": "0.6.1+11",
+  "version": "0.6.2+12",
   "name": "@string/app_name",
   "lang": "system",
   "icon": "res/app_icon.svg",

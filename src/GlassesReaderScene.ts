@@ -57,11 +57,11 @@ export class GlassesReaderScene extends UIScene {
     super.onResize(size)
     this.width.set(size.width)
     this.height.set(size.height)
-    const inner = Math.max(240, size.width - 24)
+    const inner = Math.max(240, size.width - 20)
     this.innerWidth.set(inner)
     this.headerLeftWidth.set(Math.max(120, Math.floor(inner * 0.6)))
     this.headerRightWidth.set(Math.max(88, inner - Math.floor(inner * 0.6) - 8))
-    this.contentHeight.set(Math.max(64, size.height - 92))
+    this.contentHeight.set(Math.max(68, size.height - 82))
     const gapTotal = 30
     const unit = Math.max(40, Math.floor((inner - gapTotal) / 6))
     this.smallBtnWidth.set(unit)
@@ -92,22 +92,22 @@ export class GlassesReaderScene extends UIScene {
       Row({ align: 'center' }, [
         Text({ str: readerStore.headerLeft, maxLines: 1, gravity: 'centerStart' }).style({
           width: this.headerLeftWidth,
-          height: 20,
-          fontSize: 13,
+          height: 18,
+          fontSize: 12,
           textColor: colors.muted,
         }),
         Space(8),
         Text({ str: readerStore.headerRight, maxLines: 1, align: 'end', gravity: 'centerEnd' }).style({
           width: this.headerRightWidth,
-          height: 20,
-          fontSize: 13,
+          height: 18,
+          fontSize: 12,
           textColor: colors.accent,
         }),
       ]).style({
         width: this.innerWidth,
-        height: 20,
+        height: 18,
       }),
-      Space(6),
+      Space(4),
 
       Text({
         str: readerStore.pageText,
@@ -119,7 +119,7 @@ export class GlassesReaderScene extends UIScene {
         fontSize: readerStore.fontSize,
         textColor: colors.text,
       }),
-      Space(6),
+      Space(4),
 
       Progress({
         value: readerStore.progressPercent,
@@ -131,58 +131,58 @@ export class GlassesReaderScene extends UIScene {
         trackColor: colors.track,
         fillColor: colors.accent,
       }),
-      Space(8),
+      Space(6),
 
       Row({ align: 'center' }, [
         Button({ label: '上页' })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
+          .style({ width: this.smallBtnWidth, height: 32, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             void readerStore.prevPage()
           }),
         Space(6),
         Button({ label: '下页' })
           .design({ kind: 'primary' })
-          .style({ width: this.primaryBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
+          .style({ width: this.primaryBtnWidth, height: 32, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             void readerStore.nextPage()
           }),
         Space(6),
         Button({ label: readerStore.headGlassesBtnLabel })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
+          .style({ width: this.smallBtnWidth, height: 32, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             void readerStore.toggleHeadControl()
           }),
         Space(6),
         Button({ label: readerStore.autoButtonLabel })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
+          .style({ width: this.smallBtnWidth, height: 32, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             readerStore.toggleAutoPage()
           }),
         Space(6),
         Button({ label: readerStore.fontShortLabel })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
+          .style({ width: this.smallBtnWidth, height: 32, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             readerStore.cycleFontPreset()
           }),
         Space(6),
         Button({ label: '换书' })
           .design({ kind: 'secondary' })
-          .style({ width: this.smallBtnWidth, height: 34, borderRadius: 10, fontSize: 13 })
+          .style({ width: this.smallBtnWidth, height: 32, borderRadius: 10, fontSize: 13 })
           .onClick(() => {
             void readerStore.nextBook()
           }),
       ]).style({
         width: this.innerWidth,
-        height: 34,
+        height: 32,
       }),
     ]).style({
       width: Dimension.percent(1.0),
       height: Dimension.percent(1.0),
-      padding: 12,
+      padding: 10,
       background: colors.background,
     })
   }

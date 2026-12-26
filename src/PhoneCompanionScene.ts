@@ -65,6 +65,7 @@ export class PhoneCompanionScene extends UIScene {
   private readonly navBtnWidth = state(77)
   private readonly halfBtnWidth = state(148)
   private readonly thirdBtnWidth = state(94)
+  private readonly quarterBtnWidth = state(68)
   private readonly tabBodyHeight = state(600)
   private readonly shelfListHeight = state(230)
   private readonly legadoListHeight = state(230)
@@ -109,6 +110,7 @@ export class PhoneCompanionScene extends UIScene {
     this.navBtnWidth.set(Math.floor((cw - 24) / 4))
     this.halfBtnWidth.set(Math.floor((cw - 44) / 2))
     this.thirdBtnWidth.set(Math.floor((cw - 52) / 3))
+    this.quarterBtnWidth.set(Math.floor((cw - 58) / 4))
     this.bookTextWidth.set(Math.max(110, cw - 164))
     this.legadoTextWidth.set(Math.max(140, cw - 112))
     this.portInputWidth.set(Math.max(82, Math.floor((cw - 44) * 0.32)))
@@ -135,25 +137,45 @@ export class PhoneCompanionScene extends UIScene {
     return Page({ width: this.width, height: this.height }, [
       Column({}, [
         Row({ align: 'center' }, [
-          Button({ label: '书架' })
-            .design({ kind: 'primary' })
-            .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-            .onClick(() => this.selectTab(0)),
+          this.activeTabIndex.get() === 0
+            ? Button({ label: '书架' })
+                .design({ kind: 'primary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .onClick(() => this.selectTab(0))
+            : Button({ label: '书架' })
+                .design({ kind: 'secondary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .onClick(() => this.selectTab(0)),
           Space(6),
-          Button({ label: '目录' })
-            .design({ kind: 'secondary' })
-            .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-            .onClick(() => this.selectTab(1)),
+          this.activeTabIndex.get() === 1
+            ? Button({ label: '目录' })
+                .design({ kind: 'primary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .onClick(() => this.selectTab(1))
+            : Button({ label: '目录' })
+                .design({ kind: 'secondary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .onClick(() => this.selectTab(1)),
           Space(6),
-          Button({ label: '设置' })
-            .design({ kind: 'secondary' })
-            .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-            .onClick(() => this.selectTab(2)),
+          this.activeTabIndex.get() === 2
+            ? Button({ label: '设置' })
+                .design({ kind: 'primary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .onClick(() => this.selectTab(2))
+            : Button({ label: '设置' })
+                .design({ kind: 'secondary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .onClick(() => this.selectTab(2)),
           Space(6),
-          Button({ label: '直连' })
-            .design({ kind: 'secondary' })
-            .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-            .onClick(() => this.selectTab(3)),
+          this.activeTabIndex.get() === 3
+            ? Button({ label: '直连' })
+                .design({ kind: 'primary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .onClick(() => this.selectTab(3))
+            : Button({ label: '直连' })
+                .design({ kind: 'secondary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .onClick(() => this.selectTab(3)),
         ]).style({
           width: this.contentWidth,
           height: 42,
@@ -543,6 +565,72 @@ export class PhoneCompanionScene extends UIScene {
   private SettingsTab(): UI {
     return Scroll({ axis: 'vertical' }, [
       Column({}, [
+        Section('眼镜端字号与行数（可一次看更多）'),
+        Space(6),
+        Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
+          Text({ str: readerStore.fontFullLabel, maxLines: 1 }).style({
+            width: Dimension.percent(1.0),
+            height: 22,
+            fontSize: 14,
+            textColor: colors.accent,
+          }),
+          Space(10),
+          Row({ align: 'center' }, [
+            readerStore.fontPreset.get() === 'micro'
+              ? Button({ label: '极小 12px' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('micro'))
+              : Button({ label: '极小 12px' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('micro')),
+            Space(8),
+            readerStore.fontPreset.get() === 'xs'
+              ? Button({ label: '超小 15px' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('xs'))
+              : Button({ label: '超小 15px' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('xs')),
+            Space(8),
+            readerStore.fontPreset.get() === 'small'
+              ? Button({ label: '小字 18px' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('small'))
+              : Button({ label: '小字 18px' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('small')),
+          ]),
+          Space(8),
+          Row({ align: 'center' }, [
+            readerStore.fontPreset.get() === 'medium'
+              ? Button({ label: '中字 22px' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.halfBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('medium'))
+              : Button({ label: '中字 22px' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.halfBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('medium')),
+            Space(8),
+            readerStore.fontPreset.get() === 'large'
+              ? Button({ label: '大字 26px' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.halfBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('large'))
+              : Button({ label: '大字 26px' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.halfBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setFontPreset('large')),
+          ]),
+        ]).design({}),
+        Space(12),
+
         Section('点头 / 摇头头控翻页（眼镜 IMU）'),
         Space(6),
         Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
@@ -552,12 +640,19 @@ export class PhoneCompanionScene extends UIScene {
             textColor: colors.accent,
           }),
           Space(8),
-          Button({ label: readerStore.headPhoneBtnLabel })
-            .design({ kind: 'primary' })
-            .style({ width: Dimension.percent(1.0), height: 42, borderRadius: 10, fontSize: 14 })
-            .onClick(() => {
-              void readerStore.toggleHeadControl()
-            }),
+          readerStore.headControlEnabled.get()
+            ? Button({ label: readerStore.headPhoneBtnLabel })
+                .design({ kind: 'primary' })
+                .style({ width: Dimension.percent(1.0), height: 42, borderRadius: 10, fontSize: 14 })
+                .onClick(() => {
+                  void readerStore.toggleHeadControl()
+                })
+            : Button({ label: readerStore.headPhoneBtnLabel })
+                .design({ kind: 'secondary' })
+                .style({ width: Dimension.percent(1.0), height: 42, borderRadius: 10, fontSize: 14 })
+                .onClick(() => {
+                  void readerStore.toggleHeadControl()
+                }),
           Space(8),
           Text({ str: readerStore.headSensitivityLabel, maxLines: 1 }).style({
             width: Dimension.percent(1.0),
@@ -567,20 +662,35 @@ export class PhoneCompanionScene extends UIScene {
           }),
           Space(6),
           Row({ align: 'center' }, [
-            Button({ label: '轻柔' })
-              .design({ kind: 'secondary' })
-              .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-              .onClick(() => readerStore.setHeadSensitivity('gentle')),
+            readerStore.headSensitivity.get() === 'gentle'
+              ? Button({ label: '轻柔' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setHeadSensitivity('gentle'))
+              : Button({ label: '轻柔' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setHeadSensitivity('gentle')),
             Space(8),
-            Button({ label: '标准' })
-              .design({ kind: 'primary' })
-              .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-              .onClick(() => readerStore.setHeadSensitivity('normal')),
+            readerStore.headSensitivity.get() === 'normal'
+              ? Button({ label: '标准' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setHeadSensitivity('normal'))
+              : Button({ label: '标准' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setHeadSensitivity('normal')),
             Space(8),
-            Button({ label: '干脆' })
-              .design({ kind: 'secondary' })
-              .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-              .onClick(() => readerStore.setHeadSensitivity('firm')),
+            readerStore.headSensitivity.get() === 'firm'
+              ? Button({ label: '干脆' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setHeadSensitivity('firm'))
+              : Button({ label: '干脆' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setHeadSensitivity('firm')),
           ]),
           Space(8),
           Button({ label: readerStore.headAxisLabel })
@@ -601,35 +711,6 @@ export class PhoneCompanionScene extends UIScene {
         ]).design({}),
         Space(12),
 
-        Section('眼镜端字号与行数'),
-        Space(6),
-        Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
-          Text({ str: readerStore.fontFullLabel, maxLines: 1 }).style({
-            width: Dimension.percent(1.0),
-            height: 22,
-            fontSize: 14,
-            textColor: colors.accent,
-          }),
-          Space(10),
-          Row({ align: 'center' }, [
-            Button({ label: '小字' })
-              .design({ kind: 'secondary' })
-              .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 14 })
-              .onClick(() => readerStore.setFontPreset('small')),
-            Space(8),
-            Button({ label: '中字' })
-              .design({ kind: 'primary' })
-              .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 14 })
-              .onClick(() => readerStore.setFontPreset('medium')),
-            Space(8),
-            Button({ label: '大字' })
-              .design({ kind: 'secondary' })
-              .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 14 })
-              .onClick(() => readerStore.setFontPreset('large')),
-          ]),
-        ]).design({}),
-        Space(12),
-
         Section('自动翻页与章节控制'),
         Space(6),
         Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
@@ -640,15 +721,57 @@ export class PhoneCompanionScene extends UIScene {
             textColor: colors.text,
           }),
           Space(10),
-          Button({ label: readerStore.autoPhoneLabel })
-            .design({ kind: 'primary' })
-            .style({ width: Dimension.percent(1.0), height: 42, borderRadius: 10, fontSize: 14 })
-            .onClick(() => readerStore.toggleAutoPage()),
+          readerStore.autoPlaying.get()
+            ? Button({ label: readerStore.autoPhoneLabel })
+                .design({ kind: 'primary' })
+                .style({ width: Dimension.percent(1.0), height: 42, borderRadius: 10, fontSize: 14 })
+                .onClick(() => readerStore.toggleAutoPage())
+            : Button({ label: readerStore.autoPhoneLabel })
+                .design({ kind: 'secondary' })
+                .style({ width: Dimension.percent(1.0), height: 42, borderRadius: 10, fontSize: 14 })
+                .onClick(() => readerStore.toggleAutoPage()),
           Space(8),
-          Button({ label: '切换翻页速度 (4s / 6s / 10s / 15s)' })
-            .design({ kind: 'secondary' })
-            .style({ width: Dimension.percent(1.0), height: 40, borderRadius: 10, fontSize: 14 })
-            .onClick(() => readerStore.cycleAutoSpeed()),
+          Row({ align: 'center' }, [
+            readerStore.autoIntervalSec.get() === 4
+              ? Button({ label: '4秒' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.quarterBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setAutoSpeed(4))
+              : Button({ label: '4秒' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.quarterBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setAutoSpeed(4)),
+            Space(6),
+            readerStore.autoIntervalSec.get() === 6
+              ? Button({ label: '6秒' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.quarterBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setAutoSpeed(6))
+              : Button({ label: '6秒' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.quarterBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setAutoSpeed(6)),
+            Space(6),
+            readerStore.autoIntervalSec.get() === 10
+              ? Button({ label: '10秒' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.quarterBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setAutoSpeed(10))
+              : Button({ label: '10秒' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.quarterBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setAutoSpeed(10)),
+            Space(6),
+            readerStore.autoIntervalSec.get() === 15
+              ? Button({ label: '15秒' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.quarterBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setAutoSpeed(15))
+              : Button({ label: '15秒' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.quarterBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setAutoSpeed(15)),
+          ]),
           Space(8),
           Row({ align: 'center' }, [
             Button({ label: '上一章' })
@@ -671,21 +794,36 @@ export class PhoneCompanionScene extends UIScene {
         Section('「阅读 (Legado)」直连设置'),
         Space(6),
         Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
-          Button({ label: readerStore.syncProgressLabel })
-            .design({ kind: 'secondary' })
-            .style({ width: Dimension.percent(1.0), height: 40, borderRadius: 10, fontSize: 13 })
-            .onClick(() => readerStore.toggleSyncLegadoProgress()),
+          readerStore.syncLegadoProgress.get()
+            ? Button({ label: readerStore.syncProgressLabel })
+                .design({ kind: 'primary' })
+                .style({ width: Dimension.percent(1.0), height: 40, borderRadius: 10, fontSize: 13 })
+                .onClick(() => readerStore.toggleSyncLegadoProgress())
+            : Button({ label: readerStore.syncProgressLabel })
+                .design({ kind: 'secondary' })
+                .style({ width: Dimension.percent(1.0), height: 40, borderRadius: 10, fontSize: 13 })
+                .onClick(() => readerStore.toggleSyncLegadoProgress()),
           Space(8),
           Row({ align: 'center' }, [
-            Button({ label: '端口 1122' })
-              .design({ kind: 'secondary' })
-              .style({ width: this.halfBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-              .onClick(() => readerStore.setLegadoPortPreset('1122')),
+            readerStore.legadoPort.get() === '1122'
+              ? Button({ label: '端口 1122' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.halfBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setLegadoPortPreset('1122'))
+              : Button({ label: '端口 1122' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.halfBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setLegadoPortPreset('1122')),
             Space(8),
-            Button({ label: '端口 1234' })
-              .design({ kind: 'secondary' })
-              .style({ width: this.halfBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
-              .onClick(() => readerStore.setLegadoPortPreset('1234')),
+            readerStore.legadoPort.get() === '1234'
+              ? Button({ label: '端口 1234' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.halfBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setLegadoPortPreset('1234'))
+              : Button({ label: '端口 1234' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.halfBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                  .onClick(() => readerStore.setLegadoPortPreset('1234')),
           ]),
         ]).design({}),
         Space(16),

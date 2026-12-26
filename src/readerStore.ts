@@ -163,6 +163,7 @@ export class ReaderStore {
   readonly headGlassesBtnLabel = state('头控')
   readonly headPhoneBtnLabel = state('开启点头/摇头翻页')
   readonly headStatus = state('未开启 · 开启后轻点头下一页，轻摇头上一页')
+  readonly headSensitivity = state('normal')
   readonly headSensitivityLabel = state('当前灵敏度：标准')
   readonly headAxisLabel = state(HEAD_AXIS_LABELS.xy)
   readonly headMappingLabel = state('动作映射：点头 → 下一页 / 摇头 → 上一页')
@@ -277,10 +278,9 @@ export class ReaderStore {
       const raw = await storage.get(KEY_PREFS)
       if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
         const obj = raw as Record<string, unknown>
-        const preset: FontPreset =
-          obj.fontPreset === 'small' || obj.fontPreset === 'medium' || obj.fontPreset === 'large'
-            ? obj.fontPreset
-            : fallback.fontPreset
+        const preset: FontPreset = FONT_PRESET_ORDER.includes(obj.fontPreset as FontPreset)
+          ? (obj.fontPreset as FontPreset)
+          : fallback.fontPreset
         const sec =
           typeof obj.autoIntervalSec === 'number' && obj.autoIntervalSec >= 2 && obj.autoIntervalSec <= 60
             ? obj.autoIntervalSec
@@ -1034,17 +1034,21 @@ export class ReaderStore {
     }
   }
 
-  cycleAutoSpeed(): void {
-    const cur = this.autoIntervalSec.get()
-    const idx = AUTO_SPEEDS.indexOf(cur as (typeof AUTO_SPEEDS)[number])
-    const next = AUTO_SPEEDS[(idx + 1) % AUTO_SPEEDS.length]
-    this.autoIntervalSec.set(next)
+  setAutoSpeed(sec: number): void {
+    this.autoIntervalSec.set(sec)
     this.syncAutoLabels()
     if (this.autoPlaying.get()) {
       this.startAutoPage()
     }
     this.schedulePersist()
-    safeToast(`自动翻页间隔：${next} 秒/页`, { durationMs: 1400 })
+    safeToast(`自动翻页间隔：${sec} 秒/页`, { durationMs: 1400 })
+  }
+
+  cycleAutoSpeed(): void {
+    const cur = this.autoIntervalSec.get()
+    const idx = AUTO_SPEEDS.indexOf(cur as (typeof AUTO_SPEEDS)[number])
+    const next = AUTO_SPEEDS[(idx + 1) % AUTO_SPEEDS.length]
+    this.setAutoSpeed(next)
   }
 
   async nextBook(): Promise<void> {
@@ -1279,6 +1283,7 @@ export class ReaderStore {
     this.currentHeadInvert = invert
     this.headDetector.setSensitivity(sensitivity)
     this.headDetector.setAxisProfile(axis)
+    this.headSensitivity.set(sensitivity)
     this.headSensitivityLabel.set(`当前灵敏度：${HEAD_SENSITIVITIES[sensitivity].label}`)
     this.headAxisLabel.set(`传感器轴向：${HEAD_AXIS_LABELS[axis]}`)
     this.headMappingLabel.set(
