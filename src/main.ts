@@ -1,5 +1,6 @@
 import { appContext } from 'rapp'
 import { GlassesReaderScene } from './GlassesReaderScene'
+import { orcaStore } from './orcaStore'
 import { PhoneCompanionScene } from './PhoneCompanionScene'
 import { readerStore } from './readerStore'
 
@@ -11,8 +12,9 @@ export async function main(_argv: string[]): Promise<void> {
     // Phone scene is declared "flexible"; keep glasses reader running if phone UI is unavailable.
   })
 
-  // Hydrate persisted bookshelf, preferences, and last book asynchronously in background.
+  // Hydrate persisted bookshelf, preferences, last book, and Orca settings asynchronously.
   void readerStore.init()
+  void orcaStore.init()
 
   await Promise.all([glassesTask, phoneTask])
 }

@@ -21,6 +21,8 @@ import {
 } from 'rapp'
 import { formatBadge, type EbookChapter } from './ebookParser'
 import { type LegadoBook, type LocalDirEntry } from './legadoClient'
+import { targetKindBadge, type OrcaTarget } from './orcaClient'
+import { orcaStore, type OrcaCommandLogItem } from './orcaStore'
 import { readerStore, type BookMeta } from './readerStore'
 
 const colors = {
@@ -58,11 +60,21 @@ function formatLegadoSubtitle(book: LegadoBook): string {
   return `${author}读至第${book.durChapterIndex + 1}${total}`
 }
 
+function formatOrcaTargetSubtitle(target: OrcaTarget): string {
+  const ws = target.workspace ? ` · ${target.workspace}` : ''
+  return `${targetKindBadge(target.kind)} · ${target.state}${ws}`
+}
+
+function formatOrcaLogSubtitle(item: OrcaCommandLogItem): string {
+  const preview = item.replyText.replace(/\s+/g, ' ').slice(0, 60)
+  return `${item.timeText} · ${item.targetLabel} · ${item.statusText} · ${preview}`
+}
+
 export class PhoneCompanionScene extends UIScene {
   private readonly width = state(360)
   private readonly height = state(720)
   private readonly contentWidth = state(328)
-  private readonly navBtnWidth = state(77)
+  private readonly navBtnWidth = state(60)
   private readonly halfBtnWidth = state(148)
   private readonly thirdBtnWidth = state(94)
   private readonly quarterBtnWidth = state(68)
@@ -107,7 +119,7 @@ export class PhoneCompanionScene extends UIScene {
     this.height.set(size.height)
     const cw = Math.max(260, size.width - 36)
     this.contentWidth.set(cw)
-    this.navBtnWidth.set(Math.floor((cw - 24) / 4))
+    this.navBtnWidth.set(Math.floor((cw - 24) / 5))
     this.halfBtnWidth.set(Math.floor((cw - 44) / 2))
     this.thirdBtnWidth.set(Math.floor((cw - 52) / 3))
     this.quarterBtnWidth.set(Math.floor((cw - 58) / 4))
@@ -129,6 +141,7 @@ export class PhoneCompanionScene extends UIScene {
       '镜阅 Reader · 章节目录',
       '镜阅 Reader · 设置',
       '镜阅 Reader · 高级直连',
+      '镜阅 Reader · Orca 语音指挥',
     ]
     void phoneShell.setPage(titles[index] ?? '镜阅 Reader', index !== 0)
   }
@@ -140,42 +153,52 @@ export class PhoneCompanionScene extends UIScene {
           this.activeTabIndex.get() === 0
             ? Button({ label: '书架' })
                 .design({ kind: 'primary' })
-                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
                 .onClick(() => this.selectTab(0))
             : Button({ label: '书架' })
                 .design({ kind: 'secondary' })
-                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
                 .onClick(() => this.selectTab(0)),
           Space(6),
           this.activeTabIndex.get() === 1
             ? Button({ label: '目录' })
                 .design({ kind: 'primary' })
-                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
                 .onClick(() => this.selectTab(1))
             : Button({ label: '目录' })
                 .design({ kind: 'secondary' })
-                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
                 .onClick(() => this.selectTab(1)),
           Space(6),
           this.activeTabIndex.get() === 2
             ? Button({ label: '设置' })
                 .design({ kind: 'primary' })
-                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
                 .onClick(() => this.selectTab(2))
             : Button({ label: '设置' })
                 .design({ kind: 'secondary' })
-                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
                 .onClick(() => this.selectTab(2)),
           Space(6),
           this.activeTabIndex.get() === 3
             ? Button({ label: '直连' })
                 .design({ kind: 'primary' })
-                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
                 .onClick(() => this.selectTab(3))
             : Button({ label: '直连' })
                 .design({ kind: 'secondary' })
-                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 13 })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
                 .onClick(() => this.selectTab(3)),
+          Space(6),
+          this.activeTabIndex.get() === 4
+            ? Button({ label: 'Orca' })
+                .design({ kind: 'primary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
+                .onClick(() => this.selectTab(4))
+            : Button({ label: 'Orca' })
+                .design({ kind: 'secondary' })
+                .style({ width: this.navBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
+                .onClick(() => this.selectTab(4)),
         ]).style({
           width: this.contentWidth,
           height: 42,
@@ -188,7 +211,9 @@ export class PhoneCompanionScene extends UIScene {
             ? this.ChaptersTab()
             : this.activeTabIndex.get() === 2
               ? this.SettingsTab()
-              : this.ConnectTab(),
+              : this.activeTabIndex.get() === 3
+                ? this.ConnectTab()
+                : this.OrcaTab(),
       ]).style({
         width: Dimension.percent(1.0),
         height: Dimension.percent(1.0),
@@ -826,6 +851,275 @@ export class PhoneCompanionScene extends UIScene {
                   .onClick(() => readerStore.setLegadoPortPreset('1234')),
           ]),
         ]).design({}),
+        Space(16),
+      ]),
+    ]).style({
+      width: this.contentWidth,
+      height: this.tabBodyHeight,
+    })
+  }
+
+  /**
+   * Tab 4: Orca Voice Command Companion
+   * - Pair with desktop `tools/orca_bridge.py` via QR scan or clipboard paste
+   * - Issue voice (RayNeo speechRecognition) or text commands to Orca Agents / Worktrees / Terminals
+   * - Switch Glasses HUD directly to Orca Voice Mode & push replies to glasses
+   */
+  private OrcaTab(): UI {
+    return Scroll({ axis: 'vertical' }, [
+      Column({}, [
+        Section('连接电脑 Orca（WSS 加密配对）'),
+        Space(6),
+        Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
+          Text({
+            str: '在运行 Orca 的电脑终端执行 python3 tools/orca_bridge.py，扫描终端二维码或粘贴 wss:// 配对码直连（支持局域网与 Tailscale）：',
+          }).style({
+            width: Dimension.percent(1.0),
+            fontSize: 12,
+            textColor: colors.muted,
+          }),
+          Space(8),
+          TextField({
+            bind: orcaStore.pairingCode,
+            placeholder: 'wss://<电脑IP>:8444/orca#<64位指纹>',
+          })
+            .design({})
+            .style({ width: Dimension.percent(1.0), height: 42, fontSize: 12 }),
+          Space(8),
+          Row({ align: 'center' }, [
+            Button({ label: '粘贴并连接' })
+              .design({ kind: 'primary' })
+              .style({ width: this.halfBtnWidth, height: 42, borderRadius: 10, fontSize: 13 })
+              .onClick(() => {
+                void orcaStore.pasteAndConnect()
+              }),
+            Space(8),
+            Button({ label: '扫码配对' })
+              .design({ kind: 'secondary' })
+              .style({ width: this.halfBtnWidth, height: 42, borderRadius: 10, fontSize: 13 })
+              .onClick(() => {
+                void orcaStore.scanAndConnect()
+              }),
+          ]),
+          Space(8),
+          Row({ align: 'center' }, [
+            Button({ label: '重连/刷新' })
+              .design({ kind: 'secondary' })
+              .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
+              .onClick(() => {
+                if (orcaStore.connected.get()) {
+                  void orcaStore.refreshTargets()
+                } else {
+                  void orcaStore.connectAndRefresh()
+                }
+              }),
+            Space(8),
+            Button({ label: '断开连接' })
+              .design({ kind: 'secondary' })
+              .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
+              .onClick(() => {
+                void orcaStore.disconnect()
+              }),
+            Space(8),
+            orcaStore.glassesMode.get() === 'orca'
+              ? Button({ label: '眼镜:Orca中' })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
+                  .onClick(() => orcaStore.enterReaderMode())
+              : Button({ label: '切眼镜Orca' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.thirdBtnWidth, height: 38, borderRadius: 10, fontSize: 12 })
+                  .onClick(() => {
+                    readerStore.stopAutoPage()
+                    orcaStore.enterOrcaMode()
+                  }),
+          ]),
+          Space(8),
+          Text({ str: orcaStore.hostSummary, maxLines: 1 }).style({
+            width: Dimension.percent(1.0),
+            fontSize: 12,
+            textColor: colors.accent,
+          }),
+          Space(4),
+          Text({ str: orcaStore.statusText, maxLines: 3 }).style({
+            width: Dimension.percent(1.0),
+            fontSize: 12,
+            textColor: colors.muted,
+          }),
+        ]).design({}),
+        Space(12),
+
+        Section('语音 / 文字下发命令'),
+        Space(6),
+        Card({ width: this.contentWidth, padding: 14, backgroundColor: colors.card }, [
+          Text({ str: orcaStore.selectedTargetLabel, maxLines: 1 }).style({
+            width: Dimension.percent(1.0),
+            fontSize: 15,
+            textColor: colors.text,
+          }),
+          Space(2),
+          Text({ str: orcaStore.selectedTargetMeta, maxLines: 1 }).style({
+            width: Dimension.percent(1.0),
+            fontSize: 12,
+            textColor: colors.accent,
+          }),
+          Space(10),
+          Row({ align: 'center' }, [
+            Button({ label: orcaStore.voiceSourceLabel })
+              .design({ kind: 'secondary' })
+              .style({ width: this.thirdBtnWidth, height: 36, borderRadius: 8, fontSize: 11 })
+              .onClick(() => orcaStore.cycleVoiceSource()),
+            Space(8),
+            Button({ label: orcaStore.voiceLanguageLabel })
+              .design({ kind: 'secondary' })
+              .style({ width: this.thirdBtnWidth, height: 36, borderRadius: 8, fontSize: 11 })
+              .onClick(() => orcaStore.toggleVoiceLanguage()),
+            Space(8),
+            orcaStore.autoSendVoice.get()
+              ? Button({ label: orcaStore.autoSendLabel })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.thirdBtnWidth, height: 36, borderRadius: 8, fontSize: 11 })
+                  .onClick(() => orcaStore.toggleAutoSendVoice())
+              : Button({ label: orcaStore.autoSendLabel })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.thirdBtnWidth, height: 36, borderRadius: 8, fontSize: 11 })
+                  .onClick(() => orcaStore.toggleAutoSendVoice()),
+          ]),
+          Space(10),
+          orcaStore.isRecording.get()
+            ? Row({ align: 'center' }, [
+                Button({ label: orcaStore.phoneVoiceBtnLabel })
+                  .design({ kind: 'primary' })
+                  .style({ width: this.syncBtnWidth, height: 46, borderRadius: 10, fontSize: 14 })
+                  .onClick(() => {
+                    void orcaStore.finishVoiceCommand()
+                  }),
+                Space(8),
+                Button({ label: '取消' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: this.portInputWidth, height: 46, borderRadius: 10, fontSize: 14 })
+                  .onClick(() => {
+                    void orcaStore.cancelVoiceCommand()
+                  }),
+              ])
+            : Button({ label: orcaStore.phoneVoiceBtnLabel })
+                .design({ kind: 'primary' })
+                .style({ width: Dimension.percent(1.0), height: 46, borderRadius: 10, fontSize: 14 })
+                .onClick(() => {
+                  void orcaStore.toggleVoiceCommand()
+                }),
+          Space(10),
+          TextField({
+            bind: orcaStore.commandDraft,
+            placeholder: '语音识别内容会自动填到这里，也可直接输入命令...',
+          })
+            .design({})
+            .style({ width: Dimension.percent(1.0), height: 44, fontSize: 13 }),
+          Space(8),
+          Row({ align: 'center' }, [
+            Button({ label: '发送命令' })
+              .design({ kind: 'primary' })
+              .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 13 })
+              .onClick(() => {
+                void orcaStore.sendDraftCommand(false)
+              }),
+            Space(8),
+            Button({ label: '插话(--now)' })
+              .design({ kind: 'secondary' })
+              .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 12 })
+              .onClick(() => {
+                void orcaStore.sendDraftCommand(true)
+              }),
+            Space(8),
+            Button({ label: '拉最新回复' })
+              .design({ kind: 'secondary' })
+              .style({ width: this.thirdBtnWidth, height: 40, borderRadius: 10, fontSize: 12 })
+              .onClick(() => {
+                void orcaStore.pullLatestReply()
+              }),
+          ]),
+        ]).design({}),
+        Space(12),
+
+        Section('Orca 目标列表（Agent / Worktree / 终端）'),
+        Space(6),
+        LazyColumn<OrcaTarget>({
+          data: orcaStore.targets,
+          key: item => item.id,
+          space: 6,
+          estimatedItemSize: 66,
+          item: target =>
+            Card({ width: this.contentWidth, padding: 11, backgroundColor: colors.surface }, [
+              Row({ align: 'center' }, [
+                Column({}, [
+                  Text({ str: target.label, maxLines: 1 }).style({
+                    width: this.legadoTextWidth,
+                    height: 22,
+                    fontSize: 14,
+                    textColor: colors.text,
+                  }),
+                  Space(3),
+                  Text({ str: formatOrcaTargetSubtitle(target), maxLines: 1 }).style({
+                    width: this.legadoTextWidth,
+                    height: 18,
+                    fontSize: 12,
+                    textColor: colors.muted,
+                  }),
+                ]),
+                Space(8),
+                orcaStore.selectedTargetId.get() === target.id
+                  ? Button({ label: '当前' })
+                      .design({ kind: 'primary' })
+                      .style({ width: 68, height: 36, borderRadius: 8, fontSize: 13 })
+                      .onClick(() => orcaStore.selectTarget(target))
+                  : Button({ label: '选择' })
+                      .design({ kind: 'secondary' })
+                      .style({ width: 68, height: 36, borderRadius: 8, fontSize: 13 })
+                      .onClick(() => orcaStore.selectTarget(target)),
+              ]),
+            ]).design({}),
+        }).style({
+          width: this.contentWidth,
+          height: 210,
+        }),
+        Space(12),
+
+        Section('最近语音指令与 Agent 回复'),
+        Space(6),
+        LazyColumn<OrcaCommandLogItem>({
+          data: orcaStore.commandLogs,
+          key: item => item.id,
+          space: 6,
+          estimatedItemSize: 70,
+          item: logItem =>
+            Card({ width: this.contentWidth, padding: 11, backgroundColor: colors.surface }, [
+              Row({ align: 'center' }, [
+                Column({}, [
+                  Text({ str: logItem.commandText, maxLines: 1 }).style({
+                    width: this.legadoTextWidth,
+                    height: 22,
+                    fontSize: 14,
+                    textColor: colors.text,
+                  }),
+                  Space(3),
+                  Text({ str: formatOrcaLogSubtitle(logItem), maxLines: 2 }).style({
+                    width: this.legadoTextWidth,
+                    height: 30,
+                    fontSize: 11,
+                    textColor: colors.muted,
+                  }),
+                ]),
+                Space(8),
+                Button({ label: '投眼镜' })
+                  .design({ kind: 'secondary' })
+                  .style({ width: 68, height: 36, borderRadius: 8, fontSize: 12 })
+                  .onClick(() => orcaStore.showLogOnGlasses(logItem)),
+              ]),
+            ]).design({}),
+        }).style({
+          width: this.contentWidth,
+          height: 210,
+        }),
         Space(16),
       ]),
     ]).style({
